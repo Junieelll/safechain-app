@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "544197455850",
+    "project_id": "safechain-14782",
+    "storage_bucket": "safechain-14782.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:544197455850:android:3fdb99c6140ed27d480c93",
+        "android_client_info": {
+          "package_name": "com.safechain.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDxy6kKs7Uw3TNYihZLKZsS5GM8Yfpv36s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
