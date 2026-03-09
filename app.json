@@ -2,7 +2,7 @@
   "expo": {
     "name": "SafeChain",
     "slug": "safechain-app",
-    "version": "1.2.1",
+    "version": "1.6.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "safechainapp",
@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": true
     },
-    "runtimeVersion": "1.2.1",
+    "runtimeVersion": "1.6.1",
     "updates": {
       "url": "https://u.expo.dev/6a0417c4-e96c-436d-9fcb-b8369d504287"
     },
@@ -21,6 +21,11 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#27C291"
+      },
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyCUzGbpVBJoaD_Bv2ePSXfOw7WwlO_bjeM"
+        }
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
@@ -46,7 +51,6 @@
         "expo-splash-screen",
         {
           "image": "./assets/images/splash.png",
-          "imageWidth": 300,
           "resizeMode": "contain",
           "backgroundColor": "#27C291",
           "dark": {
@@ -77,13 +81,17 @@
         }
       ],
       "@react-native-firebase/app",
-      "@react-native-firebase/messaging"
+      "@react-native-firebase/messaging",
+      "@react-native-community/datetimepicker",
+      "expo-localization",
+      "@maplibre/maplibre-react-native"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
     },
     "extra": {
+      "googleMapsApiKey": "AIzaSyCUzGbpVBJoaD_Bv2ePSXfOw7WwlO_bjeM",
       "router": {},
       "eas": {
         "projectId": "6a0417c4-e96c-436d-9fcb-b8369d504287"

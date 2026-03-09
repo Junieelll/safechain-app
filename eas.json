@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 18.0.1",
-    "appVersionSource": "remote"
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -14,12 +14,6 @@
       "channel": "preview",
       "android": {
         "buildType": "apk"
-      },
-      "env": {
-        "GOOGLE_SERVICES_JSON": "$GOOGLE_SERVICES_JSON"
-      },
-      "hooks": {
-        "pre-install": "./eas-hooks/pre-install.sh"
       }
     },
     "production": {
