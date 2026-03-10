@@ -111,7 +111,7 @@ export function useLocation() {
 
           // Only force a React re-render if they moved more than 0.5 meters
           // This stops GPS jitter from destroying your app performance when standing still
-          if (distanceMoved > 0.5) {
+          if (distanceMoved > 0.3) {
             lastReportedLat = smoothLat;
             lastReportedLon = smoothLon;
 
