@@ -4,8 +4,12 @@ import ProfileCircle from "@/components/icons/ProfileCircle";
 import Home from "@/components/icons/Home";
 import Danger from "@/components/icons/Danger";
 import Folder from "@/components/icons/Folder";
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function ResponderLayout() {
+  const insets = useSafeAreaInsets();
+  const tabBarHeight = 72 + insets.bottom;
+
   return (
     <Tabs
       screenOptions={{
@@ -17,7 +21,8 @@ export default function ResponderLayout() {
           borderTopWidth: 1,
           borderTopColor: '#F1F5F9',
           paddingTop: 15,
-          height: 92,
+          paddingBottom: insets.bottom || 10,
+          height: tabBarHeight,
           borderTopRightRadius: 20,
           borderTopLeftRadius: 20,
           position: 'absolute'

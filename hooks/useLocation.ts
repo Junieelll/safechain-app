@@ -17,7 +17,7 @@ class KalmanFilter {
   private x = 0;
   private initialized = false;
 
-  constructor(q = 0.008, r = 12) {
+  constructor(q = 0.008, r = 3) {
     this.q = q;
     this.r = r;
   }
@@ -52,14 +52,11 @@ export function useLocation() {
     loading: true,
   });
 
-  const latFilter = useRef(new KalmanFilter());
-  const lonFilter = useRef(new KalmanFilter());
+  const latFilter = useRef(new KalmanFilter(0.008, 3)); // ← r was 12, now 3
+  const lonFilter = useRef(new KalmanFilter(0.008, 3));
 
   useEffect(() => {
     let subscription: Location.LocationSubscription | null = null;
-    // Keep track of the last state we actually sent to React
-    let lastReportedLat = 0;
-    let lastReportedLon = 0;
 
     (async () => {
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -79,9 +76,6 @@ export function useLocation() {
       latFilter.current.reset(initial.coords.latitude);
       lonFilter.current.reset(initial.coords.longitude);
 
-      lastReportedLat = initial.coords.latitude;
-      lastReportedLon = initial.coords.longitude;
-
       setState({
         latitude: initial.coords.latitude,
         longitude: initial.coords.longitude,
@@ -94,36 +88,21 @@ export function useLocation() {
       subscription = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.BestForNavigation,
-          timeInterval: 1000, // Relax this to 1 second
-          distanceInterval: 1, // Only fire if moved at least 1 meter
+          timeInterval: 100,
+          distanceInterval: 0,
         },
         (loc) => {
           const smoothLat = latFilter.current.filter(loc.coords.latitude);
           const smoothLon = lonFilter.current.filter(loc.coords.longitude);
 
-          // Calculate distance from the last time we updated React state
-          const distanceMoved = getDistanceMeters(
-            lastReportedLat,
-            lastReportedLon,
-            smoothLat,
-            smoothLon,
-          );
-
-          // Only force a React re-render if they moved more than 0.5 meters
-          // This stops GPS jitter from destroying your app performance when standing still
-          if (distanceMoved > 0.3) {
-            lastReportedLat = smoothLat;
-            lastReportedLon = smoothLon;
-
-            setState({
-              latitude: smoothLat,
-              longitude: smoothLon,
-              heading: loc.coords.heading ?? null,
-              speed: loc.coords.speed ?? null,
-              error: null,
-              loading: false,
-            });
-          }
+          setState({
+            latitude: smoothLat,
+            longitude: smoothLon,
+            heading: loc.coords.heading ?? null,
+            speed: loc.coords.speed ?? null,
+            error: null,
+            loading: false,
+          });
         },
       );
     })();

@@ -8,7 +8,13 @@ import {
   Alert,
 } from "react-native";
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
-import { useMemo, useState, useCallback, useRef, useEffect } from "react";
+import React, {
+  useMemo,
+  useState,
+  useCallback,
+  useRef,
+  useEffect,
+} from "react";
 import {
   ChevronLeft,
   Navigation,
@@ -133,8 +139,16 @@ function getClosestPointOnRoute(
   let bestIdx = 0;
   let bestDist = Infinity;
   for (let i = 0; i < coords.length; i++) {
-    const d = haversine(userLat, userLon, coords[i].latitude, coords[i].longitude);
-    if (d < bestDist) { bestDist = d; bestIdx = i; }
+    const d = haversine(
+      userLat,
+      userLon,
+      coords[i].latitude,
+      coords[i].longitude,
+    );
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
   }
   return bestIdx;
 }
@@ -317,8 +331,8 @@ function IncidentPin({ type }: { type: string }) {
         backgroundColor: color,
         borderColor: "white",
         borderWidth: 3,
-        width: 44,
-        height: 44,
+        width: 34,
+        height: 34,
         borderRadius: 22,
         alignItems: "center",
         justifyContent: "center",
@@ -334,6 +348,33 @@ function IncidentPin({ type }: { type: string }) {
     </View>
   );
 }
+
+const RoutePolyline = React.memo(function RoutePolyline({
+  coordinates,
+}: {
+  coordinates: { latitude: number; longitude: number }[];
+}) {
+  return (
+    <>
+      <Polyline
+        coordinates={coordinates}
+        strokeColor="#1a65cc"
+        strokeWidth={10}
+        lineCap="round"
+        lineJoin="round"
+        geodesic={true}
+      />
+      <Polyline
+        coordinates={coordinates}
+        strokeColor="#4A90E2"
+        strokeWidth={6}
+        lineCap="round"
+        lineJoin="round"
+        geodesic={true}
+      />
+    </>
+  );
+});
 
 function CorroboratorPin({
   index,
@@ -377,7 +418,11 @@ export default function CorroboratorsMapModal({
   responderLat,
   responderLon,
 }: CorroboratorsMapModalProps) {
-  const { latitude: userLat, longitude: userLon } = useLocation();
+  const {
+    latitude: userLat,
+    longitude: userLon,
+    heading: userHeading,
+  } = useLocation();
   const mapRef = useRef<MapView>(null);
 
   const [route, setRoute] = useState<RouteData | null>(null);
@@ -408,6 +453,9 @@ export default function CorroboratorsMapModal({
   const gpsBufferRef = useRef<{ lat: number; lon: number; ts: number }[]>([]);
   const [tracksChanges, setTracksChanges] = useState(true);
   const [markersReady, setMarkersReady] = useState(false);
+  const [routeAhead, setRouteAhead] = useState<
+    { latitude: number; longitude: number }[]
+  >([]);
 
   useEffect(() => {
     routeRef.current = route;
@@ -491,18 +539,43 @@ export default function CorroboratorsMapModal({
   useEffect(() => {
     if (!userLat || !userLon) return;
 
-    // ── Camera follow during navigation ──────────────────────────────
-    if (isFollowingRef.current && routeRef.current) {
-      mapRef.current?.animateCamera(
-        {
-          center: { latitude: userLat, longitude: userLon },
-          heading: 0,
-          pitch: 45,
-          zoom: 18,
-          altitude: 0,
-        },
-        { duration: 500 },
+    // ── Always update routeAhead ──────────────────────────────────────
+    if (routeRef.current) {
+      const idx = getClosestPointOnRoute(
+        userLat,
+        userLon,
+        routeRef.current.coordinates,
       );
+      const ahead = routeRef.current.coordinates.slice(idx);
+      setRouteAhead(ahead);
+
+      // ── Camera follow during navigation ────────────────────────────
+      if (isFollowingRef.current) {
+        const curr = routeRef.current.coordinates[idx];
+        const next =
+          routeRef.current.coordinates[
+            Math.min(idx + 5, routeRef.current.coordinates.length - 1)
+          ];
+
+        const routeBearing =
+          Math.atan2(
+            next.longitude - curr.longitude,
+            next.latitude - curr.latitude,
+          ) *
+          (180 / Math.PI);
+
+        // Only set heading/pitch/zoom, let followsUserLocation handle centering
+        mapRef.current?.animateCamera(
+          {
+            heading: userHeading ?? routeBearing,
+            pitch: 45,
+            zoom: 18,
+            altitude: 0,
+            // ← no `center` here
+          },
+          { duration: 200 },
+        );
+      }
     }
 
     const now = Date.now();
@@ -536,6 +609,7 @@ export default function CorroboratorsMapModal({
         setIsRerouting(false);
         if (!newRoute) return;
         setRoute(newRoute);
+        setRouteAhead(newRoute.coordinates);
         setStepIndex(0);
         stepIndexRef.current = 0;
         gpsBufferRef.current = [{ lat: userLat, lon: userLon, ts: Date.now() }];
@@ -568,13 +642,8 @@ export default function CorroboratorsMapModal({
       const fLat = responderLat ?? userLat;
       const fLng = responderLon ?? userLon;
 
-      Alert.alert(
-        "Nav Debug",
-        `From: ${fLat}, ${fLng}\nTo: ${toLat}, ${toLng}`,
-      );
-
       if (!fLat || !fLng) {
-        Alert.alert("Nav Error", "No origin location available");
+        console.log("Nav Error", "No origin location available");
         return;
       }
 
@@ -586,15 +655,11 @@ export default function CorroboratorsMapModal({
 
       const data = await fetchRoute(fLat, fLng, toLat, toLng);
 
-      Alert.alert(
-        "Route Debug",
-        `Result: ${data ? "SUCCESS" : "NULL"}\nSteps: ${data?.steps?.length ?? 0}\nDistance: ${data?.totalDistance ?? "N/A"}`,
-      );
-
       setLoadingRoute(false);
       if (!data) return;
 
       setRoute(data);
+      setRouteAhead(data.coordinates);
       lastRerouteRef.current = Date.now();
       setIsFollowingNav(true);
       isFollowingRef.current = true;
@@ -607,6 +672,7 @@ export default function CorroboratorsMapModal({
   const stopNavigation = useCallback(() => {
     Speech.stop();
     setRoute(null);
+    setRouteAhead([]);
     setActiveDest(null);
     setStepIndex(0);
     stepIndexRef.current = 0;
@@ -633,18 +699,33 @@ export default function CorroboratorsMapModal({
     if (userLat && userLon) {
       setIsFollowingNav(true);
       isFollowingRef.current = true;
+
+      const r = routeRef.current;
+      let heading = 0;
+      if (r) {
+        const idx = getClosestPointOnRoute(userLat, userLon, r.coordinates);
+        const curr = r.coordinates[idx];
+        const next = r.coordinates[Math.min(idx + 5, r.coordinates.length - 1)];
+        heading =
+          Math.atan2(
+            next.longitude - curr.longitude,
+            next.latitude - curr.latitude,
+          ) *
+          (180 / Math.PI);
+      }
+
       mapRef.current?.animateCamera(
         {
           center: { latitude: userLat, longitude: userLon },
-          heading: 0,
-          pitch: route ? 45 : 0,
+          heading: userHeading ?? heading, // ← prefer real device heading
+          pitch: r ? 45 : 0,
           zoom: 18,
           altitude: 0,
         },
         { duration: 500 },
       );
     }
-  }, [route, userLat, userLon]);
+  }, [userLat, userLon, userHeading]); // ← remove `route`, add `userHeading`
 
   const currentStep = route?.steps[stepIndex];
   const nextStep = route?.steps[stepIndex + 1];
@@ -806,7 +887,7 @@ export default function CorroboratorsMapModal({
               initialRegion={initialRegion}
               showsUserLocation={true}
               userLocationAnnotationTitle="" // native Google blue dot
-              followsUserLocation={false} // true = native smooth tracking
+              followsUserLocation={isFollowingNav} // true = native smooth tracking
               showsMyLocationButton={false} // using our own button
               showsCompass={true}
               showsTraffic={true} // live traffic overlay (free)
@@ -826,32 +907,9 @@ export default function CorroboratorsMapModal({
                 }
               }}
             >
-              {/* Route casing */}
-              {route && (
-                <Polyline
-                  coordinates={route.coordinates}
-                  strokeColor="#1a65cc"
-                  strokeWidth={10}
-                  lineCap="round"
-                  lineJoin="round"
-                  geodesic
-                  zIndex={1}
-                />
+              {routeAhead.length >= 2 && (
+                <RoutePolyline coordinates={routeAhead} />
               )}
-
-              {/* Route line */}
-              {route && (
-                <Polyline
-                  coordinates={route.coordinates}
-                  strokeColor="#4A90E2"
-                  strokeWidth={6}
-                  lineCap="round"
-                  lineJoin="round"
-                  geodesic
-                  zIndex={2}
-                />
-              )}
-
               {/* Incident marker */}
               {incident.latitude && incident.longitude && (
                 <Marker
@@ -891,59 +949,6 @@ export default function CorroboratorsMapModal({
                     <CorroboratorPin index={i} needsRescue={c.needs_rescue} />
                   </Marker>
                 ))}
-
-              {/* ── Navigation arrow marker ── */}
-              {route &&
-                userLat &&
-                userLon &&
-                (() => {
-                  const idx = getClosestPointOnRoute(
-                    userLat,
-                    userLon,
-                    route.coordinates,
-                  );
-                  const curr = route.coordinates[idx];
-                  const next =
-                    route.coordinates[
-                      Math.min(idx + 3, route.coordinates.length - 1)
-                    ];
-                  const bearing =
-                    Math.atan2(
-                      next.longitude - curr.longitude,
-                      next.latitude - curr.latitude,
-                    ) *
-                    (180 / Math.PI);
-
-                  return (
-                    <Marker
-                      coordinate={{
-                        latitude: curr.latitude,
-                        longitude: curr.longitude,
-                      }}
-                      anchor={{ x: 0.5, y: 0.5 }}
-                      flat={true}
-                      tracksViewChanges={false}
-                      zIndex={20}
-                    >
-                      <View
-                        style={{
-                          width: 28,
-                          height: 28,
-                          backgroundColor: "#4A90E2",
-                          borderRadius: 14,
-                          borderWidth: 3,
-                          borderColor: "white",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          transform: [{ rotate: `${bearing}deg` }],
-                          elevation: 8,
-                        }}
-                      >
-                        <Navigation size={14} color="white" fill="white" />
-                      </View>
-                    </Marker>
-                  );
-                })()}
             </MapView>
 
             {/* Locate / re-center button */}

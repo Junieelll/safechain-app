@@ -7,7 +7,7 @@ import {
   Animated,
   Switch,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useAuthStore } from "../../../store/authStore";
 import { LinearGradient } from "expo-linear-gradient";
@@ -287,11 +287,14 @@ export default function ResponderHome() {
     });
   }
 
+  const insets = useSafeAreaInsets();
+  const bottomPad = 72 + insets.bottom;
+
   return (
     <>
       <StatusBar style="light" backgroundColor="#27C291" />
-      <SafeAreaView className="flex-1 bg-background pb-[70px]">
-        <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
+      <SafeAreaView className="flex-1 bg-background" edges={['top']}>
+        <ScrollView className="flex-1" showsVerticalScrollIndicator={false}  contentContainerStyle={{ paddingBottom: bottomPad }}>
           {/* ── Header ── */}
           <LinearGradient
             colors={["#27C291", "#019B6A"]}

@@ -1,6 +1,6 @@
 // types/auth.ts
 
-export type UserRole = 'admin' | 'bpso' | 'bhert' | 'firefighter' | 'resident';
+export type UserRole = 'admin' | 'bpso' | 'bdrrm' | 'bfp' | 'resident';
 export type UserStatus = 'active' | 'suspended';
 
 export interface User {
