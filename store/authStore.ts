@@ -3,7 +3,6 @@ import { create } from "zustand";
 import { storage } from "../utils/storage";
 import { authApi } from "../api/auth";
 import { User, LoginCredentials, RegisterCredentials } from "../types/auth";
-import messaging from "@react-native-firebase/messaging";
 import { requestNotificationPermission } from "@/utils/notifications";
 
 interface AuthState {

@@ -121,12 +121,42 @@ export default function IncidentCard({
     >
       <View
         className="bg-white rounded-3xl p-4"
-        style={
-          (incident.rescue?.count ?? 0) > 0
-            ? { borderWidth: 1.5, borderColor: "#ef4444" }
-            : undefined
-        }
+        style={(() => {
+          const rescueCount = incident.rescue?.count ?? (incident.needs_rescue ? 1 : 0);
+          const score       = incident.confidence_score ?? 1;
+          const isHighConf  = score >= 3;
+
+          if (rescueCount > 0)
+            return { borderWidth: 2, borderColor: "#ef4444" };   // red  — rescue needed
+          if (isHighConf)
+            return { borderWidth: 2, borderColor: "#fb923c" };   // orange — high confidence
+          return { borderWidth: 1, borderColor: "#e5e7eb" };     // gray  — default subtle border
+        })()}
       >
+        {/* ── Rescue Banner — shown when anyone needs rescue ───────── */}
+        {(() => {
+          const rescueCount = incident.rescue?.count ?? (incident.needs_rescue ? 1 : 0);
+          if (rescueCount === 0) return null;
+          return (
+            <View className="flex-row items-center gap-2 bg-red-500 rounded-2xl px-3 py-2.5 mb-3">
+              <Siren size={18} color="white" />
+              <View className="flex-1">
+                <Text className="text-white text-xs font-bold uppercase tracking-wide">
+                  Rescue Needed
+                </Text>
+                <Text className="text-red-100 text-xs">
+                  Still on scene — re-triggered device
+                </Text>
+              </View>
+              <View className="bg-white rounded-full w-6 h-6 items-center justify-center">
+                <Text className="text-red-500 text-xs font-black">
+                  {rescueCount}
+                </Text>
+              </View>
+            </View>
+          );
+        })()}
+
         {/* ── Header ──────────────────────────────────────────────────── */}
         <View className="flex-row items-start justify-between mb-4">
           <View className="flex-row items-center flex-1">
@@ -205,16 +235,6 @@ export default function IncidentCard({
                   <AlertTriangle size={12} color="white" />
                   <Text className="text-white text-xs font-bold">
                     {actualReports} Reports
-                  </Text>
-                </View>
-              )}
-
-              {/* Rescue badge */}
-              {rescueCount > 0 && (
-                <View className="flex-row items-center gap-1.5 bg-red-500 px-3 py-1.5 rounded-xl">
-                  <Siren size={12} color="white" />
-                  <Text className="text-white text-xs font-bold">
-                    {rescueCount} Still On Scene
                   </Text>
                 </View>
               )}

@@ -28,7 +28,7 @@ export default function Index() {
     return <Redirect href="/(resident)/(tabs)/devices" />;
   }
 
-  if (['bpso', 'bhert', 'firefighter', 'admin'].includes(user?.role || '')) {
+  if (['bpso', 'bdrrm', 'bfp', 'admin'].includes(user?.role || '')) {
     return <Redirect href="/(responder)/(tabs)/home" />;
   }
 

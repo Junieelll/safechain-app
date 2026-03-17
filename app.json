@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": true
     },
-    "runtimeVersion": "1.6.5",
+    "runtimeVersion": "1.6.7",
     "updates": {
       "url": "https://u.expo.dev/6a0417c4-e96c-436d-9fcb-b8369d504287"
     },
@@ -21,11 +21,6 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#27C291"
-      },
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyCUzGbpVBJoaD_Bv2ePSXfOw7WwlO_bjeM"
-        }
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
@@ -38,7 +33,10 @@
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION"
       ]
     },
     "web": {
@@ -93,7 +91,6 @@
       "reactCompiler": true
     },
     "extra": {
-      "googleMapsApiKey": "AIzaSyCUzGbpVBJoaD_Bv2ePSXfOw7WwlO_bjeM",
       "router": {},
       "eas": {
         "projectId": "6a0417c4-e96c-436d-9fcb-b8369d504287"

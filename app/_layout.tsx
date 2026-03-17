@@ -216,7 +216,7 @@ export default function RootLayout() {
       if (user?.role === "resident") {
         router.replace("/(resident)/(tabs)/devices");
       } else if (
-        ["bpso", "bhert", "firefighter", "admin"].includes(user?.role || "")
+        ["bpso", "bdrrm", "bfp", "admin"].includes(user?.role || "")
       ) {
         router.replace("/(responder)/(tabs)/home");
       }

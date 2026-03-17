@@ -59,8 +59,8 @@ export function useLocation() {
     let subscription: Location.LocationSubscription | null = null;
 
     (async () => {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") {
+      const { status: fg } = await Location.requestForegroundPermissionsAsync();
+      if (fg !== "granted") {
         setState((prev) => ({
           ...prev,
           loading: false,
@@ -68,6 +68,9 @@ export function useLocation() {
         }));
         return;
       }
+
+      // Request background location so navigation keeps working when app is backgrounded
+      await Location.requestBackgroundPermissionsAsync();
 
       const initial = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.BestForNavigation,

@@ -33,8 +33,8 @@ import { incidentsApi } from "@/api/incidents";
 // ── Role display name map ──────────────────────────────────────────────────
 const ROLE_LABELS: Record<string, string> = {
   bpso: "BPSO",
-  bhert: "BHERT",
-  firefighter: "Firefighter",
+  bdrrm: "BDRRM",
+  bfp: "BFP",
   resident: "Resident",
 };
 
