@@ -190,6 +190,8 @@ export default function IncidentDetails() {
   const { isOnline } = useSyncStore();
   const { latitude: responderLat, longitude: responderLon } =
     useLocationContext();
+  const responderHeading = null;
+  const responderSpeed   = null;
 
   // User name only — no email fallback since users don't have email
   const actorName = user?.name ?? "Responder";
@@ -1409,21 +1411,27 @@ export default function IncidentDetails() {
         </View>
       )}
 
-      <CorroboratorsMapModal
-        visible={mapModalVisible}
-        onClose={() => setMapModalVisible(false)}
-        incident={{
-          id: incident.id,
-          type: incident.type,
-          location: incident.location,
-          latitude: incident.latitude,
-          longitude: incident.longitude,
-          reporter: incident.reporter,
-        }}
-        corroborators={incident.corroborators ?? []}
-        responderLat={responderLat}
-        responderLon={responderLon}
-      />
+      {mapModalVisible && (
+        <CorroboratorsMapModal
+          visible={mapModalVisible}
+          onClose={() => setMapModalVisible(false)}
+          incident={{
+            id: incident.id,
+            type: incident.type,
+            location: incident.location,
+            latitude: incident.latitude,
+            longitude: incident.longitude,
+            reporter: incident.reporter,
+          }}
+          corroborators={incident.corroborators ?? []}
+          responderLat={responderLat}
+          responderLon={responderLon}
+          userLat={responderLat}
+          userLon={responderLon}
+          userHeading={responderHeading ?? null}
+          userSpeed={responderSpeed ?? null}
+        />
+      )}
     </>
   );
 }
