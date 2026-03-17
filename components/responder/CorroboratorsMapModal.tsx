@@ -27,6 +27,7 @@ import {
   ActivityIndicator,
   AppState,
   AppStateStatus,
+  Dimensions,
 } from "react-native";
 import MapView, { Marker, Polyline } from "react-native-maps";
 import React, {
@@ -55,11 +56,8 @@ import {
   CheckCircle,
   WifiOff,
   RefreshCw,
-  Gauge,
 } from "lucide-react-native";
-import { Audio } from "expo-av";
 import * as Speech from "expo-speech";
-import * as Location from "expo-location";
 import { useLocation } from "@/hooks/useLocation";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -88,6 +86,11 @@ interface CorroboratorsMapModalProps {
   corroborators: Corroborator[];
   responderLat?: number | null;
   responderLon?: number | null;
+  // Live GPS from parent context — avoids duplicate watchPositionAsync
+  userLat?: number | null;
+  userLon?: number | null;
+  userHeading?: number | null;
+  userSpeed?: number | null;
 }
 
 interface RouteStep {
@@ -341,18 +344,6 @@ async function fetchRoute(
 const speechQueue: string[] = [];
 let isSpeaking = false;
 
-async function setupAudio() {
-  try {
-    await Audio.setAudioModeAsync({
-      allowsRecordingIOS:        false,
-      staysActiveInBackground:   true,
-      playsInSilentModeIOS:      true,
-      shouldDuckAndroid:         true,
-      playThroughEarpieceAndroid: false,
-    });
-  } catch {}
-}
-
 function enqueueSpeak(text: string, urgent = false) {
   if (urgent) {
     speechQueue.length = 0; // clear queue for urgent announcements
@@ -432,8 +423,14 @@ const RoutePolyline = React.memo(function RoutePolyline({
 
 export default function CorroboratorsMapModal({
   visible, onClose, incident, corroborators, responderLat, responderLon,
+  userLat: userLatProp, userLon: userLonProp, userHeading: userHeadingProp, userSpeed: userSpeedProp,
 }: CorroboratorsMapModalProps) {
-  const { latitude: userLat, longitude: userLon, heading: userHeading, speed: userSpeed } = useLocation();
+  // Use passed-in live GPS if available, fall back to useLocation for standalone use
+  const locationHook = useLocation();
+  const userLat     = userLatProp     ?? locationHook.latitude;
+  const userLon     = userLonProp     ?? locationHook.longitude;
+  const userHeading = userHeadingProp ?? locationHook.heading;
+  const userSpeed   = userSpeedProp   ?? locationHook.speed;
   const mapRef = useRef<MapView>(null);
 
   // ── State ─────────────────────────────────────────────────────────────────
@@ -452,6 +449,7 @@ export default function CorroboratorsMapModal({
   const [routeAhead,      setRouteAhead]       = useState<{ latitude: number; longitude: number }[]>([]);
   const [markersReady,    setMarkersReady]     = useState(false);
   const [isOffline,       setIsOffline]        = useState(false);
+  const [mapHeight,       setMapHeight]        = useState(Dimensions.get("window").height * 0.45);
 
   // ── Refs ──────────────────────────────────────────────────────────────────
   const routeRef         = useRef<RouteData | null>(null);
@@ -465,7 +463,7 @@ export default function CorroboratorsMapModal({
   const announcedRef     = useRef(false);
   const arrivedRef       = useRef(false);
   const lastGpsTickRef   = useRef(0);        // fix #11 throttle
-  const rafRef           = useRef<number>(0);
+  const throttleRef      = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cachedRouteRef   = useRef<RouteData | null>(null); // fix #8 offline cache
   const lastTouchRef     = useRef<{ x: number; y: number } | null>(null); // fix #6
 
@@ -494,7 +492,6 @@ export default function CorroboratorsMapModal({
   // Audio setup
   useEffect(() => {
     if (!visible) return;
-    setupAudio();
     return () => {
       Speech.stop();
       speechQueue.length = 0;
@@ -502,22 +499,10 @@ export default function CorroboratorsMapModal({
     };
   }, [visible]);
 
-  // Fix #10 — background location permission
-  useEffect(() => {
-    if (!visible) return;
-    (async () => {
-      const { status } = await Location.requestBackgroundPermissionsAsync();
-      if (status !== "granted") {
-        console.warn("[Nav] Background location not granted — nav may pause when app is backgrounded");
-      }
-    })();
-  }, [visible]);
-
-  // AppState — detect when app goes to background during navigation
+  // AppState — cache route when app goes to background
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state: AppStateStatus) => {
       if (state === "background" && routeRef.current) {
-        // Cache the route so we can resume if GPS keeps coming
         cachedRouteRef.current = routeRef.current;
       }
     });
@@ -534,7 +519,7 @@ export default function CorroboratorsMapModal({
     announcedRef.current   = false;
     speechQueue.length     = 0;
     isSpeaking             = false;
-    cancelAnimationFrame(rafRef.current);
+    if (throttleRef.current) { clearTimeout(throttleRef.current); throttleRef.current = null; }
     setRoute(null); setRouteAhead([]); setActiveDest(null);
     setStepIndex(0); setDistToNext(null); setRemainingDist(null); setRemainingDur(null);
     setIsFollowingNav(false); setIsRerouting(false); setArrived(false);
@@ -547,17 +532,16 @@ export default function CorroboratorsMapModal({
     setTimeout(() => flyTo(incident.latitude!, incident.longitude!, 0.012, 800), 150);
   }, [incident.latitude, incident.longitude, flyTo]);
 
-  // ── Main GPS effect — throttled with RAF (fix #11) ────────────────────────
+  // ── Main GPS effect — throttled by timestamp (fix #11) ──────────────────
   useEffect(() => {
     if (!userLat || !userLon) return;
 
-    cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => {
-      const now = Date.now();
-      if (now - lastGpsTickRef.current < GPS_THROTTLE_MS) return;
-      lastGpsTickRef.current = now;
+    // Timestamp throttle — runs at most every GPS_THROTTLE_MS
+    const now = Date.now();
+    if (now - lastGpsTickRef.current < GPS_THROTTLE_MS) return;
+    lastGpsTickRef.current = now;
 
-      const r = routeRef.current ?? cachedRouteRef.current;
+    const r = routeRef.current ?? cachedRouteRef.current;
       if (!r) return;
 
       // Fix #9 — single pass for closest point AND off-route distance
@@ -671,7 +655,6 @@ export default function CorroboratorsMapModal({
           }
         }
       }
-    });
   }, [userLat, userLon, userHeading]);
 
   // ── Start navigation ──────────────────────────────────────────────────────
@@ -925,10 +908,16 @@ export default function CorroboratorsMapModal({
 
         {/* ── Map ── */}
         {visible && (
-          <View style={{ flex: 1 }}>
+          <View
+            style={{ flex: 1, minHeight: 200 }}
+            onLayout={(e) => {
+              const h = e.nativeEvent.layout.height;
+              if (h > 50) setMapHeight(h);
+            }}
+          >
             <MapView
               ref={mapRef}
-              style={{ flex: 1 }}
+              style={{ width: "100%", height: mapHeight }}
               initialRegion={initialRegion}
               showsUserLocation
               showsMyLocationButton={false}
