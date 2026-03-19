@@ -53,6 +53,7 @@
     "plugins": [
       "expo-router",
       "./plugins/withFirebaseMessagingFix",
+      "./plugins/withLocationForegroundService",
       [
         "expo-splash-screen",
         {
