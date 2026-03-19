@@ -1,15 +1,21 @@
 {
   "expo": {
     "name": "SafeChain",
-    "slug": "safechain-app",
-    "version": "1.6.5",
+    "slug": "safechain",
+    "version": "1.6.8",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "safechainapp",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "location",
+          "fetch"
+        ]
+      }
     },
     "runtimeVersion": "1.6.7",
     "updates": {
@@ -26,17 +32,18 @@
       "predictiveBackGestureEnabled": false,
       "usesCleartextTraffic": true,
       "permissions": [
-        "NOTIFICATIONS",
-        "RECEIVE_BOOT_COMPLETED",
-        "VIBRATE",
+        "android.permission.NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.VIBRATE",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
-        "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION"
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -62,7 +69,11 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow SafeChain to use your location to calculate distance to incidents."
+          "locationWhenInUsePermission": "Allow SafeChain to use your location to calculate distance to incidents.",
+          "locationAlwaysAndWhenInUsePermission": "SafeChain needs your location to track your position while responding to incidents.",
+          "locationAlwaysPermission": "SafeChain needs your location in the background while you are responding to an incident.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [
@@ -93,9 +104,9 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "6a0417c4-e96c-436d-9fcb-b8369d504287"
+        "projectId": "83950888-6a26-4401-a007-e9ce6fb8fb83"
       }
     },
-    "owner": "juniiiii"
+    "owner": "junieellls-organization"
   }
 }

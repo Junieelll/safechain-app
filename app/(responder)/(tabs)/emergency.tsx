@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useState } from "react";
 import { useRouter } from "expo-router";
+import { WifiOff } from "lucide-react-native";
 
 import TickCircle from "@/components/icons/TickCircle";
 import Clock from "@/components/icons/Clock";
@@ -21,6 +22,7 @@ import IncidentCard from "@/components/responder/IncidentCard";
 import { useIncidents } from "@/hooks/useIncidents";
 import { useLocationContext } from "@/context/LocationContext";
 import { useAuthStore } from "@/store/authStore";
+import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 
 type FilterId = "all" | "pending" | "responding" | "resolved" | "false_alarm";
 
@@ -49,6 +51,8 @@ export default function ResponderIncidents() {
     refresh,
     setFilter,
   } = useIncidents();
+
+  const { isConnected, status, showBanner } = useNetworkStatus();
 
   const handleFilterChange = useCallback(
     (filterId: FilterId) => {
@@ -199,20 +203,35 @@ export default function ResponderIncidents() {
                 Loading incidents…
               </Text>
             </View>
-          ) : error ? (
-            <View className="flex-1 items-center justify-center px-6">
-              <Text className="text-red-500 text-sm text-center mb-4">
-                {error}
-              </Text>
-              <TouchableOpacity
-                className="bg-primary px-6 py-3 rounded-full"
-                onPress={refresh}
-              >
-                <Text className="text-white font-medium">Retry</Text>
-              </TouchableOpacity>
-            </View>
           ) : (
-            <FlatList
+            <>
+              {/* Offline / reconnected banner driven by useNetworkStatus */}
+              {showBanner && (
+                <View
+                  className={`mx-6 mb-3 flex-row items-center rounded-2xl px-4 py-3 border ${
+                    status === "reconnected"
+                      ? "bg-[#F0FDF9] border-[#A7F3D0]"
+                      : "bg-orange-50 border-orange-200"
+                  }`}
+                >
+                  <WifiOff
+                    size={14}
+                    color={status === "reconnected" ? "#27C291" : "#F97316"}
+                  />
+                  <Text
+                    className={`text-xs ml-2 flex-1 font-sans ${
+                      status === "reconnected"
+                        ? "text-[#065F46]"
+                        : "text-orange-500"
+                    }`}
+                  >
+                    {status === "reconnected"
+                      ? "Back online — incidents are up to date"
+                      : "No connection — showing last known incidents"}
+                  </Text>
+                </View>
+              )}
+              <FlatList
               data={filteredIncidents}
               keyExtractor={(item) => item.id}
               renderItem={({ item }) => (
@@ -223,7 +242,11 @@ export default function ResponderIncidents() {
                   onPress={() =>
                     router.push({
                       pathname: "/(responder)/incident-details",
-                      params: { id: item.id },
+                      params: {
+                        id: item.id,
+                        // Pass cached incident so details can render offline
+                        cached: JSON.stringify(item),
+                      },
                     })
                   }
                 />
@@ -268,6 +291,7 @@ export default function ResponderIncidents() {
                 </View>
               }
             />
+            </>
           )}
         </View>
       </SafeAreaView>

@@ -29,6 +29,7 @@ import {
   Siren,
   Users,
   HeartPulse,
+  WifiOff,
 } from "lucide-react-native";
 import Camera from "@/components/icons/Camera";
 import { LinearGradient } from "expo-linear-gradient";
@@ -60,10 +61,13 @@ import Edit from "@/components/icons/Edit";
 import Danger from "@/components/icons/Danger";
 
 import { syncManager } from "@/utils/syncManager";
+import { useResponderLocation } from "@/hooks/useResponderLocation";
+import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useSyncStore } from "@/store/syncStore";
 import { getManilaTimestamp } from "@/utils/time";
 import Info from "@/components/icons/Info";
 import CorroboratorsMapModal from "@/components/responder/CorroboratorsMapModal";
+import { MapLogger } from "@/components/responder/CorroboratorsMapModal";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -184,20 +188,32 @@ function MedicalBadges({ conditions }: { conditions: string[] }) {
 // ══════════════════════════════════════════════════════════════════════════════
 export default function IncidentDetails() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, cached } = useLocalSearchParams<{ id: string; cached?: string }>();
   const { user } = useAuthStore();
   const { showToast } = useToast();
   const { isOnline } = useSyncStore();
+  const { status: networkStatus } = useNetworkStatus();
   const { latitude: responderLat, longitude: responderLon } =
     useLocationContext();
   const responderHeading = null;
-  const responderSpeed   = null;
+  const responderSpeed = null;
 
   // User name only — no email fallback since users don't have email
   const actorName = user?.name ?? "Responder";
 
-  const [incident, setIncident] = useState<IncidentDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Online  → ignore cache, show loading spinner, fetch full data from API
+  // Offline → seed from cache immediately so screen is usable without internet
+  const cachedIncident = (() => {
+    if (!cached) return null;
+    try { return JSON.parse(cached) as IncidentDetail; } catch { return null; }
+  })();
+
+  const [incident, setIncident] = useState<IncidentDetail | null>(
+    !isOnline ? cachedIncident : null
+  );
+  const [loading, setLoading] = useState(
+    isOnline ? true : !cachedIncident
+  );
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const [subStatus, setSubStatus] = useState<SubStatus>("arrived");
@@ -206,6 +222,11 @@ export default function IncidentDetails() {
   const [flagReason, setFlagReason] = useState("");
   const [flagging, setFlagging] = useState(false);
   const [mapModalVisible, setMapModalVisible] = useState(false);
+  const [hasActiveIncident, setHasActiveIncident] = useState(false);
+  const [activeIncidentId, setActiveIncidentId] = useState<string | null>(null);
+  useEffect(() => {
+    MapLogger.info("incident-details mounted, about to render modal");
+  }, []);
 
   const liveAddress = useReverseGeocode(
     incident?.latitude ?? null,
@@ -231,6 +252,10 @@ export default function IncidentDetails() {
   const updateStatusSheetRef = useRef<BottomSheetModal>(null);
   const addEvidenceSheetRef = useRef<BottomSheetModal>(null);
 
+  // ── Ref to check cached data without adding incident to useCallback deps ───
+  const incidentRef = useRef(incident);
+  useEffect(() => { incidentRef.current = incident; }, [incident]);
+
   // ── Fetch + restore sub-status ────────────────────────────────────────────
   const fetchIncident = useCallback(async () => {
     if (!id) return;
@@ -247,19 +272,60 @@ export default function IncidentDetails() {
           const saved = await loadSubStatus(id);
           setSubStatus(saved ?? "arrived");
         }
+        // Check if responder already has another active incident
+        if (data.status === "pending") {
+          try {
+            const activeRes = await apiClient.get("/incidents.php", {
+              params: { status: "responding", limit: 5, page: 1 },
+            });
+            const activeList = activeRes.data?.data?.data ?? [];
+            const otherActive = activeList.find(
+              (i: any) => i.dispatched_to === user?.user_id && i.id !== id
+            );
+            if (otherActive) {
+              setHasActiveIncident(true);
+              setActiveIncidentId(otherActive.id);
+            } else {
+              setHasActiveIncident(false);
+              setActiveIncidentId(null);
+            }
+          } catch {
+            // Non-critical — PHP will block it anyway
+          }
+        }
       } else {
-        setError(res.data.message || "Failed to load incident");
+        if (!incidentRef.current) {
+          setError(res.data.message || "Failed to load incident");
+        }
       }
     } catch (err: any) {
-      setError(err?.message || "Failed to load incident");
+      const isNetworkError =
+        err?.message?.toLowerCase().includes("network") ||
+        err?.message?.toLowerCase().includes("failed to fetch") ||
+        err?.message?.toLowerCase().includes("timeout") ||
+        err?.code === "ECONNABORTED" ||
+        err?.response === undefined;
+
+      if (!incidentRef.current) {
+        setError(err?.message || "Failed to load incident");
+      } else if (isNetworkError) {
+        setError("offline");
+      }
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id]); // ← id only — no incident in deps, prevents infinite re-fetch loop
 
   useEffect(() => {
     fetchIncident();
   }, [fetchIncident]);
+
+  // Re-fetch when connection is restored to replace cached/offline data
+  useEffect(() => {
+    if (networkStatus === "reconnected" && error === "offline") {
+      fetchIncident();
+    }
+  }, [networkStatus]);
 
   const handleFlagIncident = useCallback(async () => {
     if (!incident || !flagReason.trim()) return;
@@ -490,6 +556,14 @@ export default function IncidentDetails() {
     Linking.openURL(`tel:${incident.reporter_contact}`);
   }, [incident]);
 
+  // ── Push live GPS — must be before any early returns (Rules of Hooks) ───────
+  useResponderLocation({
+    incidentId:  incident?.id ?? "",
+    isResponding:
+      incident?.status === "responding" &&
+      incident?.dispatched_to === user?.user_id,
+  });
+
   // ── Loading / Error ───────────────────────────────────────────────────────
   if (loading) {
     return (
@@ -500,7 +574,8 @@ export default function IncidentDetails() {
     );
   }
 
-  if (error || !incident) {
+  if (!incident) {
+    // No cache and fetch failed — full error screen
     return (
       <SafeAreaView className="flex-1 bg-background items-center justify-center px-6">
         <Text className="text-red-500 text-sm text-center mb-4">
@@ -605,6 +680,16 @@ export default function IncidentDetails() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: hasBottomArea ? 160 : 40 }}
           >
+            {/* ── Offline banner — cached data, actions still work ─────── */}
+            {error === "offline" && (
+              <View className="mx-6 mb-4 flex-row items-center bg-orange-50 border border-orange-200 rounded-2xl px-4 py-3">
+                <WifiOff size={14} color="#F97316" />
+                <Text className="text-orange-500 text-xs ml-2 flex-1 font-sans">
+                  No connection — showing cached data. Actions will sync when back online.
+                </Text>
+              </View>
+            )}
+
             {/* ── Alert Card ───────────────────────────────────────────── */}
             <View className="px-6 mb-6">
               <LinearGradient
@@ -1014,6 +1099,16 @@ export default function IncidentDetails() {
                 <View className="h-[68px] rounded-full bg-gray-100 items-center justify-center">
                   <ActivityIndicator color="#27C291" />
                 </View>
+              ) : hasActiveIncident ? (
+                // Blocked — already responding to another incident
+                <View className="rounded-3xl bg-orange-50 border border-orange-200 px-5 py-4 items-center gap-2">
+                  <Text className="text-orange-600 text-sm font-semibold font-sans text-center">
+                    You are already responding to {activeIncidentId}
+                  </Text>
+                  <Text className="text-orange-400 text-xs font-sans text-center">
+                    Resolve your current incident before responding to another.
+                  </Text>
+                </View>
               ) : (
                 <SliderButton
                   onSlideComplete={handleSlideComplete}
@@ -1411,7 +1506,7 @@ export default function IncidentDetails() {
         </View>
       )}
 
-      {mapModalVisible && (
+      {incident && (
         <CorroboratorsMapModal
           visible={mapModalVisible}
           onClose={() => setMapModalVisible(false)}

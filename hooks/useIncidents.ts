@@ -88,7 +88,9 @@ export function useIncidents(
           !options.silent && !options.isRefresh && prev.incidents.length === 0,
         refreshing: options.isRefresh ?? false,
         polling: options.silent ?? false,
-        error: null,
+        // Don't clear error on silent poll — avoids flicker and keeps
+        // the "No connection" banner visible until we actually succeed
+        error: options.silent ? prev.error : null,
       }));
 
       try {
@@ -121,7 +123,7 @@ export function useIncidents(
               incidents: merged,
               pagination: response.pagination,
               polling: false,
-              error: null,
+              error: null, // ← connection restored, clear any offline banner
             };
           }
 
@@ -146,7 +148,12 @@ export function useIncidents(
           loading: false,
           refreshing: false,
           polling: false,
-          error: err?.message ?? "Failed to fetch incidents",
+          // Silent polls failing (e.g. no connection) should never
+          // wipe the incident list — just quietly stop the spinner.
+          // Only show an error if we have no data to display.
+          error: options.silent && prev.incidents.length > 0
+            ? prev.error  // keep whatever error was already shown (or null)
+            : err?.message ?? "Failed to fetch incidents",
         }));
       }
     },

@@ -22,6 +22,8 @@ import messaging from "@react-native-firebase/messaging";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { suspensionEventEmitter, ForcedLogoutPayload } from "@/utils/suspensionEvents";
 import NetworkBanner from "@/components/common/NetworkBanner";
+import LocationTrackingGuard from "@/components/common/LocationTrackingGuard";
+import "@/tasks/locationTask";
 
 // ── Background task name ───────────────────────────────────────────────────
 export const DUTY_CHECK_TASK = "duty-check-task";
@@ -250,6 +252,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <NetworkBanner />
+      <LocationTrackingGuard />
       <BottomSheetModalProvider>
         <ToastProvider>
           <Stack screenOptions={{ headerShown: false }}>

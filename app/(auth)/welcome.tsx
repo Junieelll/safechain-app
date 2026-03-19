@@ -11,7 +11,6 @@ import LoginModal from "../../components/auth/LoginModal";
 
 export default function WelcomeScreen() {
   const [showLogin, setShowLogin] = useState(false);
-  const [showRegister, setShowRegister] = useState(false);
 
   return (
     <View className="flex-1 bg-white">
@@ -53,7 +52,6 @@ export default function WelcomeScreen() {
       <LoginModal
         visible={showLogin}
         onClose={() => setShowLogin(false)}
-        onSwitchToSignup={() => setShowRegister(true)}
       />
     </View>
   );

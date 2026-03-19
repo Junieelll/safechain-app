@@ -52,24 +52,59 @@ export function useLocation() {
     loading: true,
   });
 
-  const latFilter = useRef(new KalmanFilter(0.008, 3)); // ← r was 12, now 3
-  const lonFilter = useRef(new KalmanFilter(0.008, 3));
+  const latFilter      = useRef(new KalmanFilter(0.008, 3));
+  const lonFilter      = useRef(new KalmanFilter(0.008, 3));
+  const headingBuf     = useRef<number[]>([]);
+  const compassHeading = useRef<number | null>(null); // from watchHeadingAsync
+  const gpsHeading     = useRef<number | null>(null); // from watchPositionAsync
+  const lastSpeed      = useRef<number>(0);
+  const HEADING_N      = 5; // circular buffer size
+
+  // Circular mean — correct for 0/360 wrap-around
+  function circularMean(buf: number[]): number {
+    let s = 0, c = 0;
+    for (const h of buf) {
+      s += Math.sin((h * Math.PI) / 180);
+      c += Math.cos((h * Math.PI) / 180);
+    }
+    return ((Math.atan2(s / buf.length, c / buf.length) * 180) / Math.PI + 360) % 360;
+  }
+
+  function pushHeading(h: number): number {
+    const buf = headingBuf.current;
+    buf.push(h);
+    if (buf.length > HEADING_N) buf.shift();
+    return circularMean(buf);
+  }
+
+  // Pick the best heading source:
+  // - When moving > 3 km/h: GPS heading is more reliable (velocity-based)
+  // - When slow / stationary: compass heading is more reliable
+  function bestHeading(): number | null {
+    const speedKmh = lastSpeed.current * 3.6;
+    if (speedKmh > 3 && gpsHeading.current != null && gpsHeading.current >= 0) {
+      return pushHeading(gpsHeading.current);
+    }
+    if (compassHeading.current != null) {
+      return pushHeading(compassHeading.current);
+    }
+    if (gpsHeading.current != null && gpsHeading.current >= 0) {
+      return pushHeading(gpsHeading.current);
+    }
+    return null;
+  }
 
   useEffect(() => {
-    let subscription: Location.LocationSubscription | null = null;
+    let positionSub: Location.LocationSubscription | null = null;
+    let headingSub:  Location.LocationSubscription | null = null;
 
     (async () => {
       const { status: fg } = await Location.requestForegroundPermissionsAsync();
       if (fg !== "granted") {
-        setState((prev) => ({
-          ...prev,
-          loading: false,
-          error: "Location permission denied",
-        }));
+        setState((prev) => ({ ...prev, loading: false, error: "Location permission denied" }));
         return;
       }
 
-      // Request background location so navigation keeps working when app is backgrounded
       await Location.requestBackgroundPermissionsAsync();
 
       const initial = await Location.getCurrentPositionAsync({
@@ -80,38 +115,49 @@ export function useLocation() {
       lonFilter.current.reset(initial.coords.longitude);
 
       setState({
-        latitude: initial.coords.latitude,
+        latitude:  initial.coords.latitude,
         longitude: initial.coords.longitude,
-        heading: initial.coords.heading ?? null,
-        speed: initial.coords.speed ?? null,
-        error: null,
-        loading: false,
+        heading:   initial.coords.heading ?? null,
+        speed:     initial.coords.speed ?? null,
+        error:     null,
+        loading:   false,
       });
 
-      subscription = await Location.watchPositionAsync(
+      // Watch compass heading separately — much more accurate for the dot arrow
+      // than the GPS velocity-based heading, especially at low speeds
+      headingSub = await Location.watchHeadingAsync((h) => {
+        compassHeading.current = h.trueHeading >= 0 ? h.trueHeading : h.magHeading;
+      });
+
+      // Watch position for lat/lon/speed/GPS heading
+      positionSub = await Location.watchPositionAsync(
         {
-          accuracy: Location.Accuracy.BestForNavigation,
-          timeInterval: 100,
+          accuracy:         Location.Accuracy.BestForNavigation,
+          timeInterval:     100,
           distanceInterval: 0,
         },
         (loc) => {
           const smoothLat = latFilter.current.filter(loc.coords.latitude);
           const smoothLon = lonFilter.current.filter(loc.coords.longitude);
 
+          lastSpeed.current  = loc.coords.speed ?? 0;
+          gpsHeading.current = loc.coords.heading ?? null;
+
           setState({
-            latitude: smoothLat,
+            latitude:  smoothLat,
             longitude: smoothLon,
-            heading: loc.coords.heading ?? null,
-            speed: loc.coords.speed ?? null,
-            error: null,
-            loading: false,
+            heading:   bestHeading(),
+            speed:     loc.coords.speed ?? null,
+            error:     null,
+            loading:   false,
           });
         },
       );
     })();
 
     return () => {
-      subscription?.remove();
+      positionSub?.remove();
+      headingSub?.remove();
     };
   }, []);
 
