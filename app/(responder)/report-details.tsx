@@ -260,27 +260,15 @@ export default function ReportDetails() {
       >
         {/* ── Overview ── */}
         <Section icon={FileText} iconColor="#6AAAFF" title="Incident Overview">
-          <View className="flex-row gap-3 mb-3">
-            <StatTile
-              label="Casualties"
-              value={report.casualties ?? 0}
-              bg="#FFF0F0"
-            />
-            <StatTile
-              label="Injuries"
-              value={report.injuries ?? 0}
-              bg="#FFF8F0"
-            />
-            <StatTile
-              label="Rescued"
-              value={report.rescued ?? 0}
-              bg="#F0FFF8"
-            />
-            <StatTile
-              label="Evacuated"
-              value={report.evacuated ?? 0}
-              bg="#F0F5FF"
-            />
+          <View className="gap-3 mb-3">
+            <View className="flex-row gap-3">
+              <StatTile label="Casualties" value={report.casualties ?? 0} bg="#FFF0F0" />
+              <StatTile label="Injuries" value={report.injuries ?? 0} bg="#FFF8F0" />
+            </View>
+            <View className="flex-row gap-3">
+              <StatTile label="Rescued" value={report.rescued ?? 0} bg="#F0FFF8" />
+              <StatTile label="Evacuated" value={report.evacuated ?? 0} bg="#F0F5FF" />
+            </View>
           </View>
 
           <InfoRow

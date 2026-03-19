@@ -717,9 +717,17 @@ export default function IncidentDetails() {
                       {incident.status === "pending" &&
                         "Immediate action required"}
                       {incident.status === "responding" &&
-                        `Being handled by ${incident.dispatched_to ?? "a responder"}`}
+                        `Being handled by ${
+                          incident.dispatched_to === user?.user_id
+                            ? "You"
+                            : (incident.responder_name ?? "a responder")
+                        }`}
                       {incident.status === "resolved" &&
-                        "This incident has been resolved"}
+                        `Resolved by ${
+                          incident.dispatched_to === user?.user_id
+                            ? "You"
+                            : (incident.responder_name ?? "a responder")
+                        }`}
                       {incident.status === "false_alarm" &&
                         "This incident has been flagged as a false alarm"}
                     </Text>

@@ -223,26 +223,32 @@ async function startBackgroundTask() {
       return;
     }
 
+    // Always stop first if already registered.
+    // On Android, killing the app stops the foreground service but
+    // expo-task-manager's internal registry still reports the task as
+    // registered — so if we skip re-starting, the foreground service
+    // notification never reappears and Android eventually throttles updates.
     const isRegistered = await TaskManager.isTaskRegisteredAsync(
       RESPONDER_LOCATION_TASK,
     );
-    if (!isRegistered) {
-      await Location.startLocationUpdatesAsync(RESPONDER_LOCATION_TASK, {
-        accuracy: Location.Accuracy.BestForNavigation,
-        timeInterval: 1000,
-        distanceInterval: 0,
-        showsBackgroundLocationIndicator: true,
-        foregroundService: {
-          notificationTitle: "SafeChain Active",
-          notificationBody:
-            "Sharing your location while responding to an incident",
-          notificationColor: "#27C291",
-        },
-      });
-      console.log("[LocationStore] Background task started ✅");
-    } else {
-      console.log("[LocationStore] Background task already running ✅");
+    if (isRegistered) {
+      await Location.stopLocationUpdatesAsync(RESPONDER_LOCATION_TASK);
+      console.log("[LocationStore] Background task stopped for restart ♻️");
     }
+
+    await Location.startLocationUpdatesAsync(RESPONDER_LOCATION_TASK, {
+      accuracy: Location.Accuracy.BestForNavigation,
+      timeInterval: 1000,
+      distanceInterval: 0,
+      showsBackgroundLocationIndicator: true,
+      foregroundService: {
+        notificationTitle: "SafeChain Active",
+        notificationBody:
+          "Sharing your location while responding to an incident",
+        notificationColor: "#27C291",
+      },
+    });
+    console.log("[LocationStore] Background task started ✅");
   } catch (err) {
     console.error("[LocationStore] Background task error:", err);
   }
