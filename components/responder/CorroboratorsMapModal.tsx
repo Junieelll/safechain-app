@@ -853,15 +853,11 @@ export default function CorroboratorsMapModal({
   const mapViewRef  = useRef<any>(null);
   const cameraRef   = useRef<any>(null);
 
-  const [cameraCenter,  setCameraCenter]  = useState<[number, number]>([
-    incident.longitude ?? 120.9842,
-    incident.latitude  ?? 14.5995,
-  ]);
-  const [cameraZoom,    setCameraZoom]    = useState(14);
-  const [cameraHeading, setCameraHeading] = useState(0);
-  const [cameraPitch,   setCameraPitch]   = useState(0);
-  const [cameraAnim,    setCameraAnim]    = useState<"flyTo" | "easeTo" | "none">("flyTo");
-
+  // Camera is controlled 100% imperatively via cameraRef.current.setCamera().
+  // NO declarative centerCoordinate/zoomLevel props on <Camera> — those
+  // re-apply on every React re-render causing the rubber-band snap-back bug.
+  // See: github.com/maplibre/maplibre-react-native/issues/530
+  //      github.com/maplibre/maplibre-react-native/issues/409
   const cameraCenterRef = useRef<[number, number]>([
     incident.longitude ?? 120.9842,
     incident.latitude  ?? 14.5995,
@@ -881,11 +877,16 @@ export default function CorroboratorsMapModal({
   ) => {
     cameraCenterRef.current = center;
     cameraZoomRef.current   = zoom;
-    setCameraCenter(center);
-    setCameraZoom(zoom);
-    setCameraHeading(heading);
-    setCameraPitch(pitch);
-    setCameraAnim(anim);
+    // Imperative setCamera — does NOT trigger React re-render, never rubber-bands.
+    // animationMode as string: MapLibre accepts 'flyTo', 'easeTo', 'none'.
+    cameraRef.current?.setCamera({
+      centerCoordinate: center,
+      zoomLevel:        zoom,
+      heading,
+      pitch,
+      animationMode:    anim === "none" ? "none" : anim,
+      animationDuration: anim === "none" ? 0 : anim === "easeTo" ? 300 : 600,
+    });
   }, []);
 
   // ── UI state ───────────────────────────────────────────────────────────────
@@ -1025,18 +1026,20 @@ export default function CorroboratorsMapModal({
 
       const routeBearing = geoBearing(curr.latitude, curr.longitude, next.latitude, next.longitude);
       routeBearingRef.current = routeBearing; // keep updated for handleLocate
-      const rawHeading   = (userHeading != null && userHeading >= 0) ? userHeading : routeBearing;
 
-      // Dynamic threshold: tighter during turns, wider on straights
+      // Camera bearing = route bearing ONLY. userHeading (device facing direction)
+      // is used only for the blue dot cone — not for rotating the map.
+      // Mixing device heading into camera bearing causes the map to rotate toward
+      // where the user is looking/facing instead of staying aligned to the road.
       const bearingChange       = Math.abs(routeBearing - lastHeadingRef.current);
       const normalBearingChange = bearingChange > 180 ? 360 - bearingChange : bearingChange;
       const isTurning           = normalBearingChange > 15;
       const dynamicThreshold    = isTurning ? 3 : HEADING_CHANGE_THRESHOLD;
 
-      const headingDelta    = Math.abs(rawHeading - lastHeadingRef.current);
+      const headingDelta    = Math.abs(routeBearing - lastHeadingRef.current);
       const normalizedDelta = headingDelta > 180 ? 360 - headingDelta : headingDelta;
       if (normalizedDelta > dynamicThreshold || lastHeadingRef.current === 0) {
-        lastHeadingRef.current = rawHeading;
+        lastHeadingRef.current = routeBearing;
       }
 
       const speedKmh   = userSpeed != null ? userSpeed * 3.6 : 0;
@@ -1046,7 +1049,6 @@ export default function CorroboratorsMapModal({
       const zoomChanged = Math.abs(newZoom - cameraZoomRef.current) > 0.3;
 
       // Don't push camera while user's finger is on screen — they may be panning.
-      // userTouchActiveRef is true between touchStart and touchEnd on the map View.
       if ((movedMeters > 2 || zoomChanged) && !userTouchActiveRef.current) {
         moveCamera([sLon, sLat], newZoom, lastHeadingRef.current, 50, "easeTo");
       }
@@ -1429,12 +1431,6 @@ export default function CorroboratorsMapModal({
                 </Text>
               </View>
               <View style={{ alignItems: "flex-end", gap: 2 }}>
-                {speedKmh !== null && (
-                  <View style={{ alignItems: "center", backgroundColor: "#2D2D2F", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, marginBottom: 6 }}>
-                    <Text style={{ fontFamily: "Poppins_700Bold", fontSize: 20, color: "white" }}>{speedKmh}</Text>
-                    <Text style={{ fontFamily: "Poppins_400Regular", fontSize: 9, color: "#6B7280" }}>km/h</Text>
-                  </View>
-                )}
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
                   <Clock size={10} color="#6B7280" />
                   <Text style={{ fontFamily: "Poppins_400Regular", fontSize: 10, color: "#6B7280" }}>
@@ -1488,18 +1484,17 @@ export default function CorroboratorsMapModal({
                   onDidFinishLoadingMap:  () => console.log("[Map] loaded"),
                 } as any)}
               >
-                {/* Declarative Camera — ONLY way to move the camera */}
+                {/* Camera — defaultSettings only for initial position.
+                    All subsequent moves go through cameraRef.current.setCamera()
+                    imperatively. Zero declarative props = zero rubber-band. */}
                 <MapLibreGL.Camera
                   ref={cameraRef}
                   {...({
-                    centerCoordinate: cameraCenter,
-                    zoomLevel:        cameraZoom,
-                    heading:          cameraHeading,
-                    pitch:            cameraPitch,
-                    animationMode:    cameraAnim,
-                    animationDuration: cameraAnim === "none" ? 0 : cameraAnim === "easeTo" ? 300 : 600,
+                    defaultSettings: {
+                      centerCoordinate: [incident.longitude ?? 120.9842, incident.latitude ?? 14.5995],
+                      zoomLevel: 14,
+                    },
                     followUserLocation: false,
-                    allowUpdates:     true,
                   } as any)}
                 />
 
@@ -1513,7 +1508,7 @@ export default function CorroboratorsMapModal({
                     lon={snappedLon ?? userLon}
                     heading={userHeading}
                     accuracy={locationHook.accuracy}
-                    zoom={cameraZoom}
+                    zoom={cameraZoomRef.current}
                   />
                 )}
 
