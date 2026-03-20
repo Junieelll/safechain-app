@@ -8,10 +8,8 @@
  *  [FIX-1]  Speed jumping — 8-sample rolling window + median filter + EMA smoothing
  *  [FIX-2]  Blue dot not updating — UserLocationLayer always rendered from live hook
  *  [FIX-3]  Polyline jumps — setRouteAhead only called when closestIdx actually changes
- *  [FIX-4]  Locate button false unlock — PROGRAMMATIC_GUARD_MS raised to 2000ms,
- *           lastProgrammaticMoveRef updated on every GPS camera push
- *  [FIX-5]  Map re-centers then shows re-center button — GPS effect updates
- *           lastProgrammaticMoveRef every time it drives the camera
+ *  [FIX-4]  Locate button: stamp lastProgrammaticMoveRef in handleLocate before moveCamera
+ *  [FIX-5]  handleIncidentPress / handleCorroboratorPress: restore manual stamps
  *  [FIX-6]  Gyro / DR never activated — moved to separate useEffect([isNavigating])
  *           in useLocation so it correctly starts when navigation begins
  *
@@ -194,10 +192,6 @@ const ANNOUNCE_AHEAD_M     = 80;
 const GPS_THROTTLE_MS      = 150;
 const HEADING_CHANGE_THRESHOLD = 8;   // degrees — prevents straight-road jitter
 const BEARING_LOOKAHEAD        = 12;  // route points ahead for bearing calc
-
-// [FIX-4] Raised from 1200 → 2000ms so flyTo(600ms) + easeTo(300ms) animations
-// don't accidentally trip the "user panned" detector before they finish.
-const PROGRAMMATIC_GUARD_MS = 2000;
 
 const SPEED_ZOOM: [number, number][] = [
   [0,   17],
@@ -653,16 +647,29 @@ interface UserLocationLayerProps {
   lon: number;
   heading: number | null;
   accuracy: number | null;
+  zoom: number;
+}
+
+// Meters-per-pixel at a given zoom and latitude.
+function metersPerPixel(zoom: number, lat: number): number {
+  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
 }
 
 const UserLocationLayer = memo(function UserLocationLayer({
-  lat, lon, heading, accuracy,
+  lat, lon, heading, accuracy, zoom,
 }: UserLocationLayerProps) {
   const qHeading = heading != null ? quantizeHeading(heading) : null;
 
+  // Cone radius scales with zoom so it always appears ~80px long on screen.
+  // At zoom 17 (street level) ~10m. At zoom 12 (city) ~300m.
+  const coneRadiusM = useMemo(() => {
+    const mpp = metersPerPixel(zoom, lat);
+    return Math.min(2000, Math.max(30, mpp * 80));
+  }, [zoom, lat]);
+
   const coneGeoJSON = useMemo(
-    () => qHeading != null ? buildCone(lat, lon, qHeading) : null,
-    [lat, lon, qHeading],
+    () => qHeading != null ? buildCone(lat, lon, qHeading, coneRadiusM) : null,
+    [lat, lon, qHeading, coneRadiusM],
   );
 
   const posGeoJSON = useMemo((): GeoJSON.Feature<GeoJSON.Point> => ({
@@ -671,11 +678,12 @@ const UserLocationLayer = memo(function UserLocationLayer({
     properties: {},
   }), [lat, lon]);
 
+  // Accuracy halo also zoom-aware
   const accuracyPx = useMemo(() => {
     if (accuracy == null) return 18;
-    const mpp = (156543 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, 16);
-    return Math.min(80, Math.max(10, accuracy / mpp));
-  }, [lat, accuracy]);
+    const mpp = metersPerPixel(zoom, lat);
+    return Math.min(200, Math.max(10, accuracy / mpp));
+  }, [zoom, lat, accuracy]);
 
   return (
     <>
@@ -733,7 +741,8 @@ const UserLocationLayer = memo(function UserLocationLayer({
   quantizeHeading(prev.heading ?? 0) === quantizeHeading(next.heading ?? 0) &&
   Math.round(prev.lat * 100_000) === Math.round(next.lat * 100_000) &&
   Math.round(prev.lon * 100_000) === Math.round(next.lon * 100_000) &&
-  prev.accuracy === next.accuracy
+  prev.accuracy === next.accuracy &&
+  Math.round(prev.zoom * 2) === Math.round(next.zoom * 2)
 );
 
 // ── Main component ─────────────────────────────────────────────────────────────
@@ -798,7 +807,6 @@ export default function CorroboratorsMapModal({
     pitch = 0,
     anim: "flyTo" | "easeTo" | "none" = "flyTo",
   ) => {
-    lastProgrammaticMoveRef.current = Date.now(); // always stamp here
     cameraCenterRef.current = center;
     cameraZoomRef.current   = zoom;
     setCameraCenter(center);
@@ -959,11 +967,6 @@ export default function CorroboratorsMapModal({
       const zoomChanged = Math.abs(newZoom - cameraZoomRef.current) > 0.3;
 
       if (movedMeters > 2 || zoomChanged) {
-        // [FIX-5] Update the programmatic stamp BEFORE calling moveCamera
-        // so handleRegionIsChanging's guard window is always fresh during nav.
-        // moveCamera() also stamps it, but we stamp early here to cover the
-        // small window between this line and the setState calls inside moveCamera.
-        lastProgrammaticMoveRef.current = now;
         moveCamera([sLon, sLat], newZoom, lastHeadingRef.current, 50, "easeTo");
       }
     }
@@ -1123,13 +1126,11 @@ export default function CorroboratorsMapModal({
     if (step) { haptic("light"); enqueueSpeak(step.instruction, true); }
   }, []);
 
-  // [FIX-4] handleLocate: sets following, calls moveCamera (which stamps
-  // lastProgrammaticMoveRef), so the guard window is always correct.
   const handleLocate = useCallback(() => {
     if (!userLat || !userLon) return;
     haptic("light");
-    isFollowingRef.current = true;
-    setIsFollowingNav(true);
+    lastProgrammaticMoveRef.current = Date.now();
+    setIsFollowingNav(true); isFollowingRef.current = true;
     const speedKmh = userSpeed != null ? userSpeed * 3.6 : 0;
     moveCamera(
       [userLon, userLat],
@@ -1140,12 +1141,10 @@ export default function CorroboratorsMapModal({
     );
   }, [userLat, userLon, userSpeed, route, moveCamera]);
 
-  // [FIX-4,5] Region change handler with raised guard window (2000ms).
-  // The longer window covers flyTo(600ms) + easeTo(300ms) + React batch delay.
   const handleRegionIsChanging = useCallback(() => {
     const now = Date.now();
     const timeSinceProgrammatic = now - lastProgrammaticMoveRef.current;
-    if (timeSinceProgrammatic > PROGRAMMATIC_GUARD_MS && isFollowingRef.current) {
+    if (timeSinceProgrammatic > 1200 && isFollowingRef.current) {
       isFollowingRef.current = false;
       setIsFollowingNav(false);
       lastMoveTimeRef.current = now;
@@ -1164,6 +1163,7 @@ export default function CorroboratorsMapModal({
   const handleIncidentPress = useCallback(() => {
     if (incident.latitude && incident.longitude) {
       setIsFollowingNav(false); isFollowingRef.current = false;
+      lastProgrammaticMoveRef.current = Date.now();
       moveCamera([incident.longitude, incident.latitude], 17, 0, 0, "flyTo");
     }
   }, [incident.latitude, incident.longitude, moveCamera]);
@@ -1171,6 +1171,7 @@ export default function CorroboratorsMapModal({
   const handleCorroboratorPress = useCallback((c: Corroborator) => {
     if (c.lat && c.lng) {
       setIsFollowingNav(false); isFollowingRef.current = false;
+      lastProgrammaticMoveRef.current = Date.now();
       moveCamera([c.lng, c.lat], 17, 0, 0, "flyTo");
     }
   }, [moveCamera]);
@@ -1401,6 +1402,7 @@ export default function CorroboratorsMapModal({
                     lon={snappedLon ?? userLon}
                     heading={userHeading}
                     accuracy={locationHook.accuracy}
+                    zoom={cameraZoom}
                   />
                 )}
 
