@@ -850,8 +850,11 @@ export default function CorroboratorsMapModal({
   const cachedRouteRef = useRef<RouteData | null>(null);
   const remainingDurRef = useRef<number | null>(null);
   const lastHeadingRef  = useRef<number>(0);
-  const lastMoveTimeRef = useRef<number>(0);
-  const isPanningRef    = useRef<boolean>(false);
+  const lastMoveTimeRef    = useRef<number>(0);
+  const isPanningRef       = useRef<boolean>(false);
+  // True while a finger is physically on the screen — the only reliable way
+  // to distinguish a real user pan from a programmatic flyTo/easeTo animation.
+  const userTouchActiveRef = useRef<boolean>(false);
 
   // [FIX-3] Track last route index — only call setRouteAhead when it actually changes
   const lastRouteIdxRef = useRef<number>(-1);
@@ -1130,6 +1133,7 @@ export default function CorroboratorsMapModal({
     if (!userLat || !userLon) return;
     haptic("light");
     lastProgrammaticMoveRef.current = Date.now();
+    userTouchActiveRef.current = false; // clear any stale touch state
     setIsFollowingNav(true); isFollowingRef.current = true;
     const speedKmh = userSpeed != null ? userSpeed * 3.6 : 0;
     moveCamera(
@@ -1141,15 +1145,19 @@ export default function CorroboratorsMapModal({
     );
   }, [userLat, userLon, userSpeed, route, moveCamera]);
 
+  // onRegionIsChanging fires for EVERY frame of flyTo/easeTo animations (30-60x).
+  // The 1200ms guard cannot reliably distinguish those from real user pans because
+  // a 600ms flyTo animation is still firing events at T=1200ms+.
+  // Solution: only unlock following when we KNOW a human finger is on the screen.
+  // userTouchActiveRef is set true on touchStart and false on touchEnd/locate.
+  // onRegionIsChanging then only acts when a real touch is active.
   const handleRegionIsChanging = useCallback(() => {
-    const now = Date.now();
-    const timeSinceProgrammatic = now - lastProgrammaticMoveRef.current;
-    if (timeSinceProgrammatic > 1200 && isFollowingRef.current) {
-      isFollowingRef.current = false;
-      setIsFollowingNav(false);
-      lastMoveTimeRef.current = now;
-      isPanningRef.current = true;
-    }
+    if (!userTouchActiveRef.current) return; // programmatic move — ignore
+    if (!isFollowingRef.current) return;
+    isFollowingRef.current = false;
+    setIsFollowingNav(false);
+    lastMoveTimeRef.current = Date.now();
+    isPanningRef.current = true;
   }, []);
 
   const handleRegionDidChange = useCallback(() => {
@@ -1157,7 +1165,7 @@ export default function CorroboratorsMapModal({
   }, []);
 
   const handleMapPress = useCallback(() => {
-    // intentionally blank — pan detection via region events
+    // tap only (not pan) — pan detection via region events + touch flag
   }, []);
 
   const handleIncidentPress = useCallback(() => {
@@ -1358,7 +1366,12 @@ export default function CorroboratorsMapModal({
 
           {/* ── Map ── */}
           {visible && (
-            <View style={{ flex: 1, minHeight: 200 }}>
+            <View
+              style={{ flex: 1, minHeight: 200 }}
+              onTouchStart={() => { userTouchActiveRef.current = true; }}
+              onTouchEnd={() => { userTouchActiveRef.current = false; }}
+              onTouchCancel={() => { userTouchActiveRef.current = false; }}
+            >
               {/* @ts-ignore MapLibre prop types vary by version */}
               <MapLibreGL.MapView
                 ref={mapViewRef}
