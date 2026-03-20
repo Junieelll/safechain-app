@@ -181,20 +181,10 @@ const GH_ROUTE_URL = `https://graphhopper.com/api/1/route?key=${GH_API_KEY}`;
 const MAPTILER_KEY = "XTXjcHDPMSRZi9uVEw8c";
 
 function buildMapStyle(): string {
-  const style = "streets-v2";
-  return JSON.stringify({
-    version: 8,
-    sources: {
-      maptiler: {
-        type:      "raster",
-        tiles:     [`https://api.maptiler.com/maps/${style}/{z}/{x}/{y}.png?key=${MAPTILER_KEY}`],
-        tileSize:  256,
-        attribution: "© MapTiler © OpenStreetMap contributors",
-        maxzoom:   20,
-      },
-    },
-    layers: [{ id: "maptiler", type: "raster", source: "maptiler" }],
-  });
+  // Vector GL style — text labels stay upright when map rotates (heading-up mode).
+  // Raster tiles bake text into PNGs so they rotate with the map.
+  // This URL returns a full MapLibre GL style JSON with vector sources.
+  return `https://api.maptiler.com/maps/streets-v2/style.json?key=${MAPTILER_KEY}`;
 }
 
 // ── Haptics helper ─────────────────────────────────────────────────────────────
@@ -552,7 +542,7 @@ function buildCone(
   lat: number, lon: number,
   headingDeg: number,
   radiusM = 80,
-  fov = 70,
+  fov = 35,
   steps = 40,
 ): GeoJSON.Feature<GeoJSON.Polygon> {
   const R      = 6371000;
@@ -587,10 +577,11 @@ const UserLocationLayer = memo(function UserLocationLayer({
 }: UserLocationLayerProps) {
   const qHeading = heading != null ? quantizeHeading(heading) : null;
 
-  // Cone radius: ~30px on screen at any zoom level, like Google Maps.
+  // Cone radius: ~22px on screen — just slightly larger than the dot (10px radius).
+  // Google Maps cone is a tiny subtle teardrop, not a large directional wedge.
   const coneRadiusM = useMemo(() => {
     const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
-    return Math.min(500, Math.max(10, mpp * 30));
+    return Math.min(150, Math.max(8, mpp * 22));
   }, [zoom, lat]);
 
   const coneGeoJSON = useMemo(
@@ -630,7 +621,7 @@ const UserLocationLayer = memo(function UserLocationLayer({
           <MapLibreGL.FillLayer
             id="ul-cone-fill"
             style={{
-              fillColor:        "rgba(59,130,246,0.14)",
+              fillColor:        "rgba(59,130,246,0.20)",
               fillOutlineColor: "rgba(0,0,0,0)",
             } as any}
           />
@@ -723,17 +714,20 @@ export default function CorroboratorsMapModal({
     heading = 0,
     pitch = 0,
     anim: "flyTo" | "easeTo" | "none" = "flyTo",
+    durationOverride?: number,
   ) => {
     cameraCenterRef.current = center;
     cameraZoomRef.current   = zoom;
 
-    const dur = anim === "none" ? 0 : anim === "easeTo" ? 300 : 600;
+    const dur = durationOverride ?? (anim === "none" ? 0 : anim === "easeTo" ? 300 : 600);
 
-    // Set props so Camera animates to this position
     setCameraProps({ center, zoom, heading, pitch, anim, dur });
 
-    // Clear after animation completes + small buffer so re-renders
-    // during the animation don't re-trigger the move.
+    // In heading-up mode, updates are continuous (20Hz) so never clear props —
+    // clearing mid-stream causes the map to snap back between frames (the bounce).
+    // For all other moves, clear after animation so re-renders don't re-apply.
+    if (locateModeRef.current === 'heading') return;
+
     if (cameraClearTimerRef.current) clearTimeout(cameraClearTimerRef.current);
     cameraClearTimerRef.current = setTimeout(() => {
       setCameraProps(null);
@@ -817,15 +811,16 @@ export default function CorroboratorsMapModal({
   // navigation has its own route-bearing camera logic.
   useEffect(() => {
     if (locateMode !== 'heading') return;
-    if (route) return; // navigation handles camera during routing
+    if (route) return;
     if (!userLat || !userLon || userHeading == null) return;
     lastProgrammaticMoveRef.current = Date.now();
     moveCamera(
       [userLon, userLat],
       cameraZoomRef.current,
-      userHeading,  // rotate map to face where phone points
+      userHeading,
       0,
-      'none',       // no animation — must be instant for gyro smoothness
+      'easeTo',
+      120,  // 120ms > 50ms DeviceMotion interval = overlapping animations = fluid
     );
   }, [userHeading, locateMode, route]);
 
@@ -1113,6 +1108,8 @@ export default function CorroboratorsMapModal({
     const current = locateModeRef.current;
 
     if (current === 'off' || current === 'heading') {
+      // heading → off or off → location: clear heading-up props first
+      if (current === 'heading') setCameraProps(null);
       // → location mode: center on user, north-up, no rotation
       setLocateMode('location'); locateModeRef.current = 'location';
       moveCamera(
@@ -1145,19 +1142,14 @@ export default function CorroboratorsMapModal({
   // Solution: only unlock following when we KNOW a human finger is on the screen.
   // userTouchActiveRef is set true on touchStart and false on touchEnd/locate.
   // onRegionIsChanging then only acts when a real touch is active.
-  const lastZoomUpdateRef = useRef(0);
-
   const handleRegionIsChanging = useCallback((feature: any) => {
-    // Update zoom live during pinch — throttled to ~10Hz so cone scales
-    // smoothly without flooding React with state updates every frame
+    // Update zoom every frame so cone resizes continuously during pinch —
+    // same as how CircleLayer blue dot scales (MapLibre handles it natively).
+    // No throttle here — React batches these fine on modern RN.
     const z = feature?.properties?.zoomLevel ?? feature?.zoomLevel;
     if (z != null && typeof z === "number") {
       cameraZoomRef.current = z;
-      const now = Date.now();
-      if (now - lastZoomUpdateRef.current > 100) {
-        lastZoomUpdateRef.current = now;
-        setCurrentZoom(z);
-      }
+      setCurrentZoom(z);
     }
     if (!userTouchActiveRef.current) return;
     if (isFollowingRef.current || locateModeRef.current !== 'off') {
@@ -1166,6 +1158,8 @@ export default function CorroboratorsMapModal({
       setLocateMode('off'); locateModeRef.current = 'off';
       lastMoveTimeRef.current = Date.now();
       isPanningRef.current = true;
+      // Clear any lingering heading-up camera props so map stops rotating
+      setCameraProps(null);
     }
   }, []);
 
