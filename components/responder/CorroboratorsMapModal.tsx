@@ -1,8 +1,8 @@
 /**
  * CorroboratorsMapModal — Production Emergency Navigation
  *
- * Map:     @maplibre/maplibre-react-native + OpenStreetMap (free, no API key)
- * Routing: OSRM (free, no API key)
+ * Map:     @maplibre/maplibre-react-native + MapTiler Streets / Dark (auto night mode)
+ * Routing: GraphHopper driving API
  *
  * Production features:
  *  1.  Re-render fix — MapLayer is memoized, only re-renders when route/markers change
@@ -12,16 +12,20 @@
  *  5.  Rescue-first sort — needs_rescue corroborators always at top of list
  *  6.  Live distance badges — each corroborator shows real-time distance from responder
  *  7.  Haptic feedback — on step change and arrival (critical for eyes-on-road use)
- *  8.  Real-time ETA countdown — updates every second during navigation
+ *  8.  Real-time ETA — speed-based (70% actual speed + 30% GH predicted), updates every GPS tick
  *  9.  Route cross-fade — old route stays visible until new one is ready on reroute
- * 10.  OSM tile caching hint — tiles stay visible briefly when signal drops
- * 11.  Multi-server OSRM fallback — tries backup server on failure
+ * 10.  MapTiler tile caching — tiles cached by MapLibre, survive brief signal loss
+ * 11.  GraphHopper routing with fallback error handling
  * 12.  Voice queue — announcements never cut each other off
  * 13.  Off-route detection with cooldown — reroutes but not more than once per 10s
  * 14.  Step advancement with lookahead announcement at 80m
  * 15.  Arrival auto-dismiss and navigation reset
  * 16.  Debug overlay + persistent crash log (survives native crash, shown on next open)
  * 17.  Error boundary with full stack trace display
+ * 18.  Auto night mode — switches MapTiler to dark style after 18:00 / before 06:00
+ * 19.  Screen wake lock — keeps screen on while navigating (expo-keep-awake)
+ * 20.  Dynamic heading threshold — tighter during turns, wider on straights (no jitter)
+ * 21.  isNavigating flag passed to useLocation — activates gyroscope + dead reckoning
  */
 
 import React, {
@@ -74,6 +78,7 @@ import {
 } from "lucide-react-native";
 import * as Speech from "expo-speech";
 import * as Haptics from "expo-haptics";
+import * as KeepAwake from "expo-keep-awake";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocation } from "@/hooks/useLocation";
 
@@ -299,24 +304,34 @@ const SPEED_ZOOM: [number, number][] = [
   [100, 14],  // highway
 ];
 
-const OSRM_SERVERS = [
-  "https://router.project-osrm.org",
-  "https://routing.openstreetmap.de",
-];
+// ── GraphHopper routing ───────────────────────────────────────────────────────
+const GH_API_KEY   = "ac4ca203-9630-47b1-aeb4-8d4447587100";
+const GH_ROUTE_URL = `https://graphhopper.com/api/1/route?key=${GH_API_KEY}`;
 
-const OSM_STYLE_JSON = JSON.stringify({
-  version: 8,
-  sources: {
-    osm: {
-      type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: "© OpenStreetMap contributors",
-      maxzoom: 19,
+// ── Night mode: auto-switch map style after sunset / before sunrise ──────────
+function isNightTime(): boolean {
+  const h = new Date().getHours();
+  return h >= 18 || h < 6;
+}
+
+const MAPTILER_KEY      = "XTXjcHDPMSRZi9uVEw8c";
+
+function buildMapStyle(dark: boolean): string {
+  const style = dark ? "streets-v2-dark" : "streets-v2";
+  return JSON.stringify({
+    version: 8,
+    sources: {
+      maptiler: {
+        type: "raster",
+        tiles: [`https://api.maptiler.com/maps/${style}/{z}/{x}/{y}.png?key=${MAPTILER_KEY}`],
+        tileSize: 256,
+        attribution: "© MapTiler © OpenStreetMap contributors",
+        maxzoom: 20,
+      },
     },
-  },
-  layers: [{ id: "osm", type: "raster", source: "osm" }],
-});
+    layers: [{ id: "maptiler", type: "raster", source: "maptiler" }],
+  });
+}
 
 // ── Haptics helper ────────────────────────────────────────────────────────────
 
@@ -429,37 +444,107 @@ function buildInstruction(step: any): string {
   return `Continue ${name}`.trim();
 }
 
-// ── OSRM routing ──────────────────────────────────────────────────────────────
+// ── GraphHopper routing ───────────────────────────────────────────────────────
 
 async function fetchRoute(
   fromLat: number, fromLng: number,
   toLat: number, toLng: number
 ): Promise<RouteData | null> {
-  let lastError: any = null;
-  for (const server of OSRM_SERVERS) {
-    try {
-      const url = `${server}/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson&steps=true&annotations=false`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(url, { headers: { "User-Agent": "SafeChain-Emergency/1.0" }, signal: controller.signal });
-      clearTimeout(timeout);
-      const json = await res.json();
-      if (json.code !== "Ok" || !json.routes?.length) { lastError = json.message ?? json.code; continue; }
-      const route = json.routes[0], leg = route.legs[0];
-      const coordinates = route.geometry.coordinates.map(([lng, lat]: [number, number]) => ({ latitude: lat, longitude: lng }));
-      const steps: RouteStep[] = leg.steps.map((step: any) => {
-        const geomCoords: [number, number][] = step.geometry?.coordinates ?? [];
-        const last = geomCoords.length > 0 ? geomCoords[geomCoords.length - 1] : null;
-        return { instruction: buildInstruction(step), distance: step.distance, duration: step.duration, maneuver: step.maneuver?.type ?? "straight", modifier: step.maneuver?.modifier ?? "", endCoord: last };
-      });
-      const stepStartDistances: number[] = [];
-      let cumDist = 0;
-      for (const step of steps) { stepStartDistances.push(cumDist); cumDist += step.distance; }
-      return { coordinates, steps, totalDistance: route.distance, totalDuration: route.duration, stepStartDistances };
-    } catch (err: any) { lastError = err?.message ?? "Network error"; }
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+
+    const body = {
+      points:             [[fromLng, fromLat], [toLng, toLat]],
+      vehicle:            "car",
+      locale:             "en",
+      instructions:       true,
+      calc_points:        true,
+      points_encoded:     false, // get raw GeoJSON coords
+      details:            [],
+    };
+
+    const res = await fetch(GH_ROUTE_URL, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify(body),
+      signal:  controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      MapLogger.error(`GH HTTP ${res.status}`);
+      return null;
+    }
+
+    const json = await res.json();
+    if (!json.paths?.length) {
+      MapLogger.error(`GH no paths: ${JSON.stringify(json.message ?? "")}`);
+      return null;
+    }
+
+    const path = json.paths[0];
+
+    // GH returns points as GeoJSON LineString when points_encoded=false
+    const coordinates: { latitude: number; longitude: number }[] =
+      path.points.coordinates.map(([lng, lat]: [number, number]) => ({ latitude: lat, longitude: lng }));
+
+    const steps: RouteStep[] = (path.instructions ?? []).map((inst: any) => {
+      // interval gives [startIndex, endIndex] into coordinates
+      const endIdx = inst.interval?.[1] ?? null;
+      const endCoord: [number, number] | null =
+        endIdx != null && coordinates[endIdx]
+          ? [coordinates[endIdx].longitude, coordinates[endIdx].latitude]
+          : null;
+
+      return {
+        instruction: inst.text ?? "Continue",
+        distance:    inst.distance ?? 0,
+        duration:    inst.time ? inst.time / 1000 : 0,   // GH gives ms
+        maneuver:    ghSignToManeuver(inst.sign),
+        modifier:    ghSignToModifier(inst.sign),
+        endCoord,
+      };
+    });
+
+    const stepStartDistances: number[] = [];
+    let cumDist = 0;
+    for (const step of steps) { stepStartDistances.push(cumDist); cumDist += step.distance; }
+
+    return {
+      coordinates,
+      steps,
+      totalDistance: path.distance ?? 0,
+      totalDuration: path.time ? path.time / 1000 : 0,  // ms → s
+      stepStartDistances,
+    };
+  } catch (err: any) {
+    MapLogger.error(`GH fetchRoute error: ${err?.message ?? err}`);
+    return null;
   }
-  MapLogger.error(`OSRM all servers failed: ${lastError}`);
-  return null;
+}
+
+// Map GraphHopper turn sign integers to OSRM-compatible maneuver/modifier strings
+// https://docs.graphhopper.com/#section/Turn-Signs
+function ghSignToManeuver(sign: number): string {
+  if (sign === -98 || sign === 4) return "arrive";
+  if (sign === -99)               return "depart";
+  if (sign === 6)                 return "roundabout";
+  if (sign === 5 || sign === -5)  return "fork";
+  return "turn";
+}
+
+function ghSignToModifier(sign: number): string {
+  switch (sign) {
+    case -3: return "sharp left";
+    case -2: return "left";
+    case -1: return "slight left";
+    case  0: return "straight";
+    case  1: return "slight right";
+    case  2: return "right";
+    case  3: return "sharp right";
+    default: return "";
+  }
 }
 
 // ── Speech queue ──────────────────────────────────────────────────────────────
@@ -592,12 +677,32 @@ export default function CorroboratorsMapModal({
   visible, onClose, incident, corroborators, responderLat, responderLon,
   userLat: userLatProp, userLon: userLonProp, userHeading: userHeadingProp, userSpeed: userSpeedProp,
 }: CorroboratorsMapModalProps) {
-  const hasExternalGps = userLatProp != null && userLonProp != null;
-  const locationHook = useLocation();
+  const hasExternalGps  = userLatProp != null && userLonProp != null;
+  const [isNight, setIsNight]         = useState(isNightTime());
+  const [isNavigating, setIsNavigating] = useState(false); // true when route is active
+  const mapStyle = buildMapStyle(isNight);
+
+  // Check night mode every minute (sunrise/sunset transition)
+  useEffect(() => {
+    const t = setInterval(() => setIsNight(isNightTime()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const locationHook = useLocation({ isNavigating });
   const userLat     = hasExternalGps ? userLatProp  : locationHook.latitude;
   const userLon     = hasExternalGps ? userLonProp  : locationHook.longitude;
   const userHeading = userHeadingProp ?? locationHook.heading;
   const userSpeed   = userSpeedProp   ?? locationHook.speed;
+
+  // ── Screen wake lock — keep screen on while navigating ───────────────────
+  useEffect(() => {
+    if (isNavigating) {
+      KeepAwake.activateKeepAwakeAsync("nav").catch(() => {});
+    } else {
+      KeepAwake.deactivateKeepAwake("nav");
+    }
+    return () => { KeepAwake.deactivateKeepAwake("nav"); };
+  }, [isNavigating]);
 
   const mapViewRef  = useRef<any>(null);
   const cameraRef   = useRef<any>(null);  // ref to <Camera> component
@@ -674,6 +779,7 @@ export default function CorroboratorsMapModal({
   const isPanningRef     = useRef<boolean>(false);  // true while user is gesturing
 
   useEffect(() => { routeRef.current       = route;        }, [route]);
+  useEffect(() => { setIsNavigating(!!route); },             [!!route]);
   useEffect(() => { stepIndexRef.current   = stepIndex;    }, [stepIndex]);
   useEffect(() => { voiceRef.current       = voiceEnabled; }, [voiceEnabled]);
   useEffect(() => { activeDestRef.current  = activeDest;   }, [activeDest]);
@@ -718,7 +824,7 @@ export default function CorroboratorsMapModal({
     setRoute(null); setRouteAhead([]); setPrevRouteAhead([]); setActiveDest(null);
     setStepIndex(0); setDistToNext(null); setRemainingDist(null); setRemainingDur(null); setEtaTime(null);
     setIsFollowingNav(false); setIsRerouting(false); setArrived(false); setRouteError(null); setIsOffline(false);
-    setSnappedLat(null); setSnappedLon(null);
+    setSnappedLat(null); setSnappedLon(null); setIsNavigating(false);
   }, [visible]);
 
   useEffect(() => {
@@ -746,7 +852,18 @@ export default function CorroboratorsMapModal({
     setRemainingDist(remDist);
 
     const completedDist = r.stepStartDistances[stepIndexRef.current] ?? 0;
-    const newRemDur = r.totalDuration * (1 - Math.min(1, completedDist / (r.totalDistance || 1)));
+    // Use actual speed for ETA when available — falls back to GH predicted time
+    const speedMs = userSpeed != null && userSpeed > 0.5 ? userSpeed : null;
+    let newRemDur: number;
+    if (speedMs != null && remDist > 0) {
+      // Strava-style: remaining distance / actual current speed
+      // Blend 70% speed-based + 30% GH predicted to smooth out speed spikes
+      const speedBasedDur = remDist / speedMs;
+      const ghBasedDur    = r.totalDuration * (1 - Math.min(1, completedDist / (r.totalDistance || 1)));
+      newRemDur = speedBasedDur * 0.7 + ghBasedDur * 0.3;
+    } else {
+      newRemDur = r.totalDuration * (1 - Math.min(1, completedDist / (r.totalDistance || 1)));
+    }
     setRemainingDur(newRemDur);
     remainingDurRef.current = newRemDur;
     setEtaTime(formatETA(newRemDur));
@@ -759,13 +876,18 @@ export default function CorroboratorsMapModal({
       const next = r.coordinates[Math.min(closestIdx + BEARING_LOOKAHEAD, r.coordinates.length - 1)];
 
       const routeBearing = geoBearing(curr.latitude, curr.longitude, next.latitude, next.longitude);
-      // userHeading < 0 means invalid on Android. Use route bearing as fallback.
       const rawHeading = (userHeading != null && userHeading >= 0) ? userHeading : routeBearing;
 
-      // Smooth heading — only update if change > threshold to kill jitter
+      // Dynamic threshold: tighter during turns (user needs responsive arrow),
+      // wider on straight roads (prevents jitter from GPS noise).
+      const bearingChange = Math.abs(routeBearing - lastHeadingRef.current);
+      const normalBearingChange = bearingChange > 180 ? 360 - bearingChange : bearingChange;
+      const isTurning = normalBearingChange > 15;
+      const dynamicThreshold = isTurning ? 3 : HEADING_CHANGE_THRESHOLD;
+
       const headingDelta = Math.abs(rawHeading - lastHeadingRef.current);
       const normalizedDelta = headingDelta > 180 ? 360 - headingDelta : headingDelta;
-      if (normalizedDelta > HEADING_CHANGE_THRESHOLD || lastHeadingRef.current === 0) {
+      if (normalizedDelta > dynamicThreshold || lastHeadingRef.current === 0) {
         lastHeadingRef.current = rawHeading;
       }
 
@@ -1131,7 +1253,7 @@ export default function CorroboratorsMapModal({
                 ref={mapViewRef}
                 style={{ flex: 1 }}
                 {...({
-                  mapStyle: OSM_STYLE_JSON,
+                  mapStyle: mapStyle,
                   logoEnabled: false,
                   attributionEnabled: true,
                   rotateEnabled: true,

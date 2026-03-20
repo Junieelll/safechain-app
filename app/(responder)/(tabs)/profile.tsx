@@ -27,6 +27,7 @@ import { useNotificationStore } from "@/store/notificationStore";
 import * as Notifications from "expo-notifications";
 import { useToast } from "@/context/ToastContext";
 import { useEffect, useState } from "react";
+import Constants from "expo-constants";
 import { Modal } from "react-native";
 import { incidentsApi } from "@/api/incidents";
 
@@ -276,7 +277,7 @@ export default function ResponderProfile() {
             <Text className="flex-1 text-gray-900 text-base font-medium">
               App Version
             </Text>
-            <Text className="text-gray-500 text-sm font-medium">1.0.0</Text>
+            <Text className="text-gray-500 text-sm font-medium">{Constants.expoConfig?.version ?? "1.0.0"}</Text>
           </View>
         </View>
 
