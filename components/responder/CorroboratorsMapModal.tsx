@@ -33,6 +33,7 @@ import {
   Volume2,
   VolumeX,
   LocateFixed,
+  Compass,
   X,
   ArrowUp,
   ArrowUpRight,
@@ -748,6 +749,12 @@ export default function CorroboratorsMapModal({
   const [stepIndex,     setStepIndex]     = useState(0);
   const [voiceEnabled,  setVoiceEnabled]  = useState(true);
   const [isFollowingNav, setIsFollowingNav] = useState(false);
+  // 3-state locate cycle (like Google Maps):
+  // 'off'      → grey locate icon, free pan
+  // 'location' → green locate icon, map follows position north-up
+  // 'heading'  → blue compass icon, map rotates with phone gyro heading
+  const [locateMode, setLocateMode] = useState<'off' | 'location' | 'heading'>('off');
+  const locateModeRef = useRef<'off' | 'location' | 'heading'>('off');
   const [arrived,       setArrived]       = useState(false);
   const [distToNext,    setDistToNext]    = useState<number | null>(null);
   const [remainingDist, setRemainingDist] = useState<number | null>(null);
@@ -800,6 +807,27 @@ export default function CorroboratorsMapModal({
   useEffect(() => {
     if (!route) setEtaTime(null);
   }, [route]);
+
+  // Sync locateModeRef
+  useEffect(() => { locateModeRef.current = locateMode; }, [locateMode]);
+
+  // Heading-up mode: rotate map in real time with phone heading.
+  // Runs when locateMode === 'heading' and userHeading changes.
+  // Does NOT run during active navigation (route is active) —
+  // navigation has its own route-bearing camera logic.
+  useEffect(() => {
+    if (locateMode !== 'heading') return;
+    if (route) return; // navigation handles camera during routing
+    if (!userLat || !userLon || userHeading == null) return;
+    lastProgrammaticMoveRef.current = Date.now();
+    moveCamera(
+      [userLon, userLat],
+      cameraZoomRef.current,
+      userHeading,  // rotate map to face where phone points
+      0,
+      'none',       // no animation — must be instant for gyro smoothness
+    );
+  }, [userHeading, locateMode, route]);
 
   // ── AppState: cache route on background ───────────────────────────────────
   useEffect(() => {
@@ -1068,28 +1096,48 @@ export default function CorroboratorsMapModal({
     const speedKmh = userSpeed != null ? userSpeed * 3.6 : 0;
 
     if (route) {
-      // Navigating: lock follow mode so GPS effect keeps camera on blue dot
+      // During navigation: simple follow toggle (route bearing, not heading-up)
       setIsFollowingNav(true); isFollowingRef.current = true;
+      setLocateMode('location'); locateModeRef.current = 'location';
       moveCamera(
         [userLon, userLat],
         zoomForSpeed(speedKmh),
-        routeBearingRef.current,  // camera points along road, not face direction
+        routeBearingRef.current,
         50,
         "flyTo",
       );
-    } else {
-      // Idle (no active navigation): just pan to current location once.
-      // Do NOT lock follow — user might want to pan away after locating.
-      setIsFollowingNav(false); isFollowingRef.current = false;
+      return;
+    }
+
+    // Idle 3-state cycle: off → location → heading → off
+    const current = locateModeRef.current;
+
+    if (current === 'off' || current === 'heading') {
+      // → location mode: center on user, north-up, no rotation
+      setLocateMode('location'); locateModeRef.current = 'location';
       moveCamera(
         [userLon, userLat],
-        cameraZoomRef.current,  // preserve current zoom
+        cameraZoomRef.current,
         0,
         0,
         "flyTo",
       );
+    } else {
+      // location → heading mode: map rotates with phone gyro
+      setLocateMode('heading'); locateModeRef.current = 'heading';
+      haptic("medium");
+      // Immediate rotate to current heading
+      if (userHeading != null) {
+        moveCamera(
+          [userLon, userLat],
+          cameraZoomRef.current,
+          userHeading,
+          0,
+          "easeTo",
+        );
+      }
     }
-  }, [userLat, userLon, userSpeed, route, moveCamera]);
+  }, [userLat, userLon, userSpeed, userHeading, route, moveCamera]);
 
   // onRegionIsChanging fires for EVERY frame of flyTo/easeTo animations (30-60x).
   // The 1200ms guard cannot reliably distinguish those from real user pans because
@@ -1112,11 +1160,13 @@ export default function CorroboratorsMapModal({
       }
     }
     if (!userTouchActiveRef.current) return;
-    if (!isFollowingRef.current) return;
-    isFollowingRef.current = false;
-    setIsFollowingNav(false);
-    lastMoveTimeRef.current = Date.now();
-    isPanningRef.current = true;
+    if (isFollowingRef.current || locateModeRef.current !== 'off') {
+      isFollowingRef.current = false;
+      setIsFollowingNav(false);
+      setLocateMode('off'); locateModeRef.current = 'off';
+      lastMoveTimeRef.current = Date.now();
+      isPanningRef.current = true;
+    }
   }, []);
 
   const handleRegionDidChange = useCallback((feature: any) => {
@@ -1423,9 +1473,10 @@ export default function CorroboratorsMapModal({
                 </TouchableOpacity>
               )}
 
-              {/* Locate / follow button
-                  - During navigation: green = locked on, grey = panned away
-                  - Idle: always grey — just a "find me" button, no lock state */}
+              {/* Locate button — 3-state cycle like Google Maps:
+                  grey LocateFixed  = off (free pan)
+                  green LocateFixed = location mode (follow position, north-up)
+                  blue Compass      = heading-up mode (map rotates with phone) */}
               <TouchableOpacity
                 onPress={handleLocate}
                 style={{
@@ -1434,11 +1485,15 @@ export default function CorroboratorsMapModal({
                   alignItems: "center", justifyContent: "center",
                   shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 8,
                   shadowOffset: { width: 0, height: 3 }, elevation: 6,
-                  borderWidth: (route && isFollowingNav) ? 2 : 0,
-                  borderColor:  (route && isFollowingNav) ? "#27C291" : "transparent",
+                  borderWidth: locateMode !== 'off' ? 2 : 0,
+                  borderColor: locateMode === 'heading' ? "#3b82f6"
+                             : locateMode === 'location' ? "#27C291"
+                             : "transparent",
                 }}
               >
-                <LocateFixed size={22} color={(route && isFollowingNav) ? "#27C291" : "#374151"} />
+                {locateMode === 'heading'
+                  ? <Compass size={22} color="#3b82f6" />
+                  : <LocateFixed size={22} color={locateMode === 'location' ? "#27C291" : "#374151"} />}
               </TouchableOpacity>
 
               {/* Speed widget */}
