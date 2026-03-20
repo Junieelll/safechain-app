@@ -67,7 +67,6 @@ import { useSyncStore } from "@/store/syncStore";
 import { getManilaTimestamp } from "@/utils/time";
 import Info from "@/components/icons/Info";
 import CorroboratorsMapModal from "@/components/responder/CorroboratorsMapModal";
-import { MapLogger } from "@/components/responder/CorroboratorsMapModal";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -224,9 +223,6 @@ export default function IncidentDetails() {
   const [mapModalVisible, setMapModalVisible] = useState(false);
   const [hasActiveIncident, setHasActiveIncident] = useState(false);
   const [activeIncidentId, setActiveIncidentId] = useState<string | null>(null);
-  useEffect(() => {
-    MapLogger.info("incident-details mounted, about to render modal");
-  }, []);
 
   const liveAddress = useReverseGeocode(
     incident?.latitude ?? null,
