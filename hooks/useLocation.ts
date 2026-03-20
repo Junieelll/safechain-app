@@ -118,8 +118,10 @@ export function useLocation(options?: { isNavigating?: boolean }) {
   });
 
   // ── Kalman filters ────────────────────────────────────────────────────────
-  const latFilter = useRef(new KalmanFilter(0.008, 3));
-  const lonFilter = useRef(new KalmanFilter(0.008, 3));
+  // q=0.01 r=2: trusts GPS position more, less smoothing lag on turns.
+  // The previous q=0.008 r=3 was too smooth — dot cut corners on turns.
+  const latFilter = useRef(new KalmanFilter(0.01, 2));
+  const lonFilter = useRef(new KalmanFilter(0.01, 2));
 
   // ── Heading state ─────────────────────────────────────────────────────────
   //
@@ -151,7 +153,7 @@ export function useLocation(options?: { isNavigating?: boolean }) {
   // Small smoothing buffer — 3 samples at 20Hz = 150ms, just enough to kill
   // single-frame jitter without adding visible lag
   const headingBuf   = useRef<number[]>([]);
-  const HEADING_N    = 3;
+  const HEADING_N    = 2; // 2 samples at 20Hz = 100ms — fast enough for turns
   const gpsHeading   = useRef<number | null>(null);
   const lastSpeed    = useRef<number>(0);
 

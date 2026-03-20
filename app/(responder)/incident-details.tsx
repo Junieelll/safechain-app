@@ -194,8 +194,6 @@ export default function IncidentDetails() {
   const { status: networkStatus } = useNetworkStatus();
   const { latitude: responderLat, longitude: responderLon } =
     useLocationContext();
-  const responderHeading = null;
-  const responderSpeed = null;
 
   // User name only — no email fallback since users don't have email
   const actorName = user?.name ?? "Responder";
@@ -1525,10 +1523,6 @@ export default function IncidentDetails() {
           corroborators={incident.corroborators ?? []}
           responderLat={responderLat}
           responderLon={responderLon}
-          userLat={responderLat}
-          userLon={responderLon}
-          userHeading={responderHeading ?? null}
-          userSpeed={responderSpeed ?? null}
         />
       )}
     </>

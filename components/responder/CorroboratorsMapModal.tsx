@@ -148,10 +148,6 @@ interface CorroboratorsMapModalProps {
   corroborators: Corroborator[];
   responderLat?: number | null;
   responderLon?: number | null;
-  userLat?: number | null;
-  userLon?: number | null;
-  userHeading?: number | null;
-  userSpeed?: number | null;
 }
 
 interface RouteStep {
@@ -191,7 +187,7 @@ const ARRIVAL_THRESHOLD_M  = 15;
 const ANNOUNCE_AHEAD_M     = 80;
 const GPS_THROTTLE_MS      = 150;
 const HEADING_CHANGE_THRESHOLD = 8;   // degrees — prevents straight-road jitter
-const BEARING_LOOKAHEAD        = 12;  // route points ahead for bearing calc
+const BEARING_LOOKAHEAD        = 4;   // route points ahead — lower = tighter turn tracking
 
 const SPEED_ZOOM: [number, number][] = [
   [0,   17],
@@ -217,6 +213,9 @@ function buildMapStyle(dark: boolean): string {
   const style = dark ? "streets-v2-dark" : "streets-v2";
   return JSON.stringify({
     version: 8,
+    // Glyphs are required for SymbolLayer text (pin labels, numbers).
+    // Without this, all text/icon layers silently fail on raster-only styles.
+    glyphs: `https://api.maptiler.com/fonts/{fontstack}/{range}.pbf?key=${MAPTILER_KEY}`,
     sources: {
       maptiler: {
         type:      "raster",
@@ -545,55 +544,130 @@ const MapLayer = memo(function MapLayer({
         </>
       )}
 
-      {/* Incident pin */}
-      {incidentLat != null && incidentLng != null && (
-        <MapLibreGL.PointAnnotation
-          id="incident-pin"
-          coordinate={[incidentLng, incidentLat]}
-          onSelected={onIncidentPress}
-        >
-          <View style={{
-            backgroundColor: incidentColor, borderColor: "white", borderWidth: 3,
-            width: 44, height: 44, borderRadius: 22,
-            alignItems: "center", justifyContent: "center",
-            elevation: 10, shadowColor: incidentColor, shadowOpacity: 0.5, shadowRadius: 8,
-            shadowOffset: { width: 0, height: 4 },
-          }}>
-            <IncidentIcon size={22} color="white" />
-          </View>
-        </MapLibreGL.PointAnnotation>
-      )}
+      {/* Incident pin — ShapeSource+CircleLayer works on raster styles (dark/light).
+           PointAnnotation with RN View children silently fails on MapTiler raster. */}
+      {incidentLat != null && incidentLng != null && (() => {
+        const incidentGeoJSON: GeoJSON.Feature<GeoJSON.Point> = {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [incidentLng, incidentLat] },
+          properties: { type: "incident" },
+        };
+        return (
+          <MapLibreGL.ShapeSource
+            id="incident-pin-src"
+            shape={incidentGeoJSON}
+            onPress={onIncidentPress}
+          >
+            {/* White border ring */}
+            <MapLibreGL.CircleLayer
+              id="incident-pin-border"
+              style={{
+                circleRadius:      26,
+                circleColor:       "white",
+                circlePitchAlignment: "map" as any,
+              } as any}
+            />
+            {/* Colored fill */}
+            <MapLibreGL.CircleLayer
+              id="incident-pin-fill"
+              style={{
+                circleRadius:      22,
+                circleColor:       incidentColor,
+                circlePitchAlignment: "map" as any,
+              } as any}
+            />
+            {/* Icon letter — works on both light and dark raster styles */}
+            <MapLibreGL.SymbolLayer
+              id="incident-pin-label"
+              style={{
+                textField:        incidentType === "fire" ? "🔥" : incidentType === "flood" ? "🌊" : "⚠",
+                textSize:         16,
+                textAnchor:       "center" as any,
+                textAllowOverlap: true,
+                iconAllowOverlap: true,
+              } as any}
+            />
+          </MapLibreGL.ShapeSource>
+        );
+      })()}
 
-      {/* Corroborator pins */}
-      {corroborators.filter((c) => c.lat && c.lng).map((c, i) => (
-        <MapLibreGL.PointAnnotation
-          key={c.resident_id}
-          id={`corr-${c.resident_id}`}
-          coordinate={[c.lng!, c.lat!]}
-          onSelected={() => onCorroboratorPress(c)}
-        >
-          <View style={{ alignItems: "center" }}>
-            <View style={{
-              backgroundColor: c.needs_rescue ? "#ef4444" : "#f97316",
-              borderColor: "white", borderWidth: 2.5,
-              width: 36, height: 36, borderRadius: 18,
-              alignItems: "center", justifyContent: "center",
-              elevation: 8, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 4,
-              shadowOffset: { width: 0, height: 2 },
-            }}>
-              {c.needs_rescue
-                ? <AlertTriangle size={16} color="white" />
-                : <Text style={{ color: "white", fontSize: 13, fontWeight: "bold" }}>{i + 1}</Text>}
-            </View>
-            {c.needs_rescue && (
-              <View style={{
-                position: "absolute", width: 48, height: 48, borderRadius: 24,
-                borderWidth: 2, borderColor: "#ef444480", top: -6, left: -6,
-              }} />
-            )}
-          </View>
-        </MapLibreGL.PointAnnotation>
-      ))}
+      {/* Corroborator pins — same ShapeSource approach */}
+      {(() => {
+        const valid = corroborators.filter((c) => c.lat && c.lng);
+        if (valid.length === 0) return null;
+        const fc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+          type: "FeatureCollection",
+          features: valid.map((c, i) => ({
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [c.lng!, c.lat!] },
+            properties: {
+              id:           c.resident_id,
+              needs_rescue: c.needs_rescue ? 1 : 0,
+              label:        c.needs_rescue ? "!" : String(i + 1),
+            },
+          })),
+        };
+        return (
+          <MapLibreGL.ShapeSource
+            id="corr-pins-src"
+            shape={fc}
+            onPress={(e: any) => {
+              const feat = e.features?.[0];
+              if (!feat) return;
+              const found = corroborators.find(c => c.resident_id === feat.properties?.id);
+              if (found) onCorroboratorPress(found);
+            }}
+          >
+            {/* Rescue pulse ring */}
+            <MapLibreGL.CircleLayer
+              id="corr-rescue-ring"
+              filter={["==", ["get", "needs_rescue"], 1]}
+              style={{
+                circleRadius:      28,
+                circleColor:       "rgba(239,68,68,0)",
+                circleStrokeColor: "rgba(239,68,68,0.5)",
+                circleStrokeWidth: 2,
+                circlePitchAlignment: "map" as any,
+              } as any}
+            />
+            {/* White border */}
+            <MapLibreGL.CircleLayer
+              id="corr-border"
+              style={{
+                circleRadius:      22,
+                circleColor:       "white",
+                circlePitchAlignment: "map" as any,
+              } as any}
+            />
+            {/* Fill — red for rescue, orange for normal */}
+            <MapLibreGL.CircleLayer
+              id="corr-fill"
+              style={{
+                circleRadius: 19,
+                circleColor: [
+                  "case",
+                  ["==", ["get", "needs_rescue"], 1], "#ef4444",
+                  "#f97316",
+                ] as any,
+                circlePitchAlignment: "map" as any,
+              } as any}
+            />
+            {/* Number / ! label */}
+            <MapLibreGL.SymbolLayer
+              id="corr-label"
+              style={{
+                textField:       ["get", "label"] as any,
+                textSize:        13,
+                textColor:       "white",
+                textFont:        ["Open Sans Bold", "Arial Unicode MS Bold"] as any,
+                textAnchor:      "center" as any,
+                textAllowOverlap: true,
+                iconAllowOverlap: true,
+              } as any}
+            />
+          </MapLibreGL.ShapeSource>
+        );
+      })()}
     </>
   );
 }, (prev, next) =>
@@ -750,12 +824,9 @@ const UserLocationLayer = memo(function UserLocationLayer({
 export default function CorroboratorsMapModal({
   visible, onClose, incident, corroborators,
   responderLat, responderLon,
-  userLat: userLatProp, userLon: userLonProp,
-  userHeading: userHeadingProp, userSpeed: userSpeedProp,
 }: CorroboratorsMapModalProps) {
-  const hasExternalGps = userLatProp != null && userLonProp != null;
-  const [isNight,       setIsNight]       = useState(isNightTime());
-  const [isNavigating,  setIsNavigating]  = useState(false);
+  const [isNight,      setIsNight]      = useState(isNightTime());
+  const [isNavigating, setIsNavigating] = useState(false);
   const mapStyle = buildMapStyle(isNight);
 
   useEffect(() => {
@@ -763,12 +834,13 @@ export default function CorroboratorsMapModal({
     return () => clearInterval(t);
   }, []);
 
-  // [FIX-2] Hook is always active. External props override if available.
+  // Always use the internal hook — this is the single source of truth for
+  // position/heading/speed inside the modal. isNavigating activates gyro + DR.
   const locationHook = useLocation({ isNavigating });
-  const userLat     = hasExternalGps ? userLatProp!  : locationHook.latitude;
-  const userLon     = hasExternalGps ? userLonProp!  : locationHook.longitude;
-  const userHeading = userHeadingProp ?? locationHook.heading;
-  const userSpeed   = userSpeedProp   ?? locationHook.speed;
+  const userLat     = locationHook.latitude;
+  const userLon     = locationHook.longitude;
+  const userHeading = locationHook.heading;
+  const userSpeed   = locationHook.speed;
 
   // ── Screen wake lock ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -849,7 +921,10 @@ export default function CorroboratorsMapModal({
   const lastGpsTickRef = useRef(0);
   const cachedRouteRef = useRef<RouteData | null>(null);
   const remainingDurRef = useRef<number | null>(null);
-  const lastHeadingRef  = useRef<number>(0);
+  const lastHeadingRef     = useRef<number>(0);
+  // Route bearing — the direction the road goes at the current position.
+  // Used for camera heading during navigation (NOT the device/face heading).
+  const routeBearingRef    = useRef<number>(0);
   const lastMoveTimeRef    = useRef<number>(0);
   const isPanningRef       = useRef<boolean>(false);
   // True while a finger is physically on the screen — the only reliable way
@@ -949,6 +1024,7 @@ export default function CorroboratorsMapModal({
       const next = r.coordinates[Math.min(closestIdx + BEARING_LOOKAHEAD, r.coordinates.length - 1)];
 
       const routeBearing = geoBearing(curr.latitude, curr.longitude, next.latitude, next.longitude);
+      routeBearingRef.current = routeBearing; // keep updated for handleLocate
       const rawHeading   = (userHeading != null && userHeading >= 0) ? userHeading : routeBearing;
 
       // Dynamic threshold: tighter during turns, wider on straights
@@ -969,7 +1045,9 @@ export default function CorroboratorsMapModal({
       const movedMeters = haversine(prevLat, prevLon, sLat, sLon);
       const zoomChanged = Math.abs(newZoom - cameraZoomRef.current) > 0.3;
 
-      if (movedMeters > 2 || zoomChanged) {
+      // Don't push camera while user's finger is on screen — they may be panning.
+      // userTouchActiveRef is true between touchStart and touchEnd on the map View.
+      if ((movedMeters > 2 || zoomChanged) && !userTouchActiveRef.current) {
         moveCamera([sLon, sLat], newZoom, lastHeadingRef.current, 50, "easeTo");
       }
     }
@@ -1133,16 +1211,31 @@ export default function CorroboratorsMapModal({
     if (!userLat || !userLon) return;
     haptic("light");
     lastProgrammaticMoveRef.current = Date.now();
-    userTouchActiveRef.current = false; // clear any stale touch state
-    setIsFollowingNav(true); isFollowingRef.current = true;
+    userTouchActiveRef.current = false;
     const speedKmh = userSpeed != null ? userSpeed * 3.6 : 0;
-    moveCamera(
-      [userLon, userLat],
-      route ? zoomForSpeed(speedKmh) : 16,
-      route ? lastHeadingRef.current : 0,
-      route ? 50 : 0,
-      "flyTo",
-    );
+
+    if (route) {
+      // Navigating: lock follow mode so GPS effect keeps camera on blue dot
+      setIsFollowingNav(true); isFollowingRef.current = true;
+      moveCamera(
+        [userLon, userLat],
+        zoomForSpeed(speedKmh),
+        routeBearingRef.current,  // camera points along road, not face direction
+        50,
+        "flyTo",
+      );
+    } else {
+      // Idle (no active navigation): just pan to current location once.
+      // Do NOT lock follow — user might want to pan away after locating.
+      setIsFollowingNav(false); isFollowingRef.current = false;
+      moveCamera(
+        [userLon, userLat],
+        cameraZoomRef.current,  // preserve current zoom
+        0,
+        0,
+        "flyTo",
+      );
+    }
   }, [userLat, userLon, userSpeed, route, moveCamera]);
 
   // onRegionIsChanging fires for EVERY frame of flyTo/easeTo animations (30-60x).
@@ -1172,7 +1265,9 @@ export default function CorroboratorsMapModal({
     if (incident.latitude && incident.longitude) {
       setIsFollowingNav(false); isFollowingRef.current = false;
       lastProgrammaticMoveRef.current = Date.now();
-      moveCamera([incident.longitude, incident.latitude], 17, 0, 0, "flyTo");
+      // Only force zoom in if currently zoomed out — preserve zoom if already close
+      const zoom = cameraZoomRef.current < 15 ? 16 : cameraZoomRef.current;
+      moveCamera([incident.longitude, incident.latitude], zoom, 0, 0, "flyTo");
     }
   }, [incident.latitude, incident.longitude, moveCamera]);
 
@@ -1180,7 +1275,8 @@ export default function CorroboratorsMapModal({
     if (c.lat && c.lng) {
       setIsFollowingNav(false); isFollowingRef.current = false;
       lastProgrammaticMoveRef.current = Date.now();
-      moveCamera([c.lng, c.lat], 17, 0, 0, "flyTo");
+      const zoom = cameraZoomRef.current < 15 ? 16 : cameraZoomRef.current;
+      moveCamera([c.lng, c.lat], zoom, 0, 0, "flyTo");
     }
   }, [moveCamera]);
 
@@ -1193,10 +1289,12 @@ export default function CorroboratorsMapModal({
   const IncidentIcon  = incident.type === "fire" ? Flame : incident.type === "flood" ? Waves : ShieldAlert;
   const routeColor    = TYPE_COLOR[incident.type] ?? "#1a65cc";
 
-  // Round speed display to avoid the flickering number from sub-1 kph noise
-  const speedKmh = userSpeed != null && userSpeed > 0.3
-    ? Math.round(userSpeed * 3.6)
-    : null;
+  // Speed display:
+  //  - During navigation: always show, even 0 — hides if widget disappears mid-nav
+  //  - Idle: hide below 0.3 m/s to avoid showing "0" while standing still
+  const speedKmh = route
+    ? Math.round((userSpeed ?? 0) * 3.6)
+    : (userSpeed != null && userSpeed > 0.3 ? Math.round(userSpeed * 3.6) : null);
 
   const sortedCorroborators = useMemo(() => {
     return [...corroborators].sort((a, b) => {
@@ -1454,7 +1552,9 @@ export default function CorroboratorsMapModal({
                 </TouchableOpacity>
               )}
 
-              {/* Locate / follow button */}
+              {/* Locate / follow button
+                  - During navigation: green = locked on, grey = panned away
+                  - Idle: always grey — just a "find me" button, no lock state */}
               <TouchableOpacity
                 onPress={handleLocate}
                 style={{
@@ -1463,11 +1563,11 @@ export default function CorroboratorsMapModal({
                   alignItems: "center", justifyContent: "center",
                   shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 8,
                   shadowOffset: { width: 0, height: 3 }, elevation: 6,
-                  borderWidth: isFollowingNav ? 2 : 0,
-                  borderColor:  isFollowingNav ? "#27C291" : "transparent",
+                  borderWidth: (route && isFollowingNav) ? 2 : 0,
+                  borderColor:  (route && isFollowingNav) ? "#27C291" : "transparent",
                 }}
               >
-                <LocateFixed size={22} color={isFollowingNav ? "#27C291" : "#374151"} />
+                <LocateFixed size={22} color={(route && isFollowingNav) ? "#27C291" : "#374151"} />
               </TouchableOpacity>
 
               {/* Speed widget */}
@@ -1536,7 +1636,7 @@ export default function CorroboratorsMapModal({
                   {incident.latitude && incident.longitude && (
                     <TouchableOpacity
                       style={{ flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: `${incidentColor}12` }}
-                      onPress={() => { moveCamera([incident.longitude!, incident.latitude!], 17, 0, 0, "flyTo"); }}
+                      onPress={() => { const z = cameraZoomRef.current < 15 ? 16 : cameraZoomRef.current; moveCamera([incident.longitude!, incident.latitude!], z, 0, 0, "flyTo"); }}
                     >
                       <View style={{ width: 40, height: 40, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: `${incidentColor}22` }}>
                         <IncidentIcon size={20} color={incidentColor} />
@@ -1576,7 +1676,7 @@ export default function CorroboratorsMapModal({
                           backgroundColor: c.needs_rescue ? "#FEF2F2" : "#F9FAFB",
                           borderWidth: c.needs_rescue ? 1 : 0, borderColor: "#FECACA",
                         }}
-                        onPress={() => { if (c.lat && c.lng) moveCamera([c.lng, c.lat], 17, 0, 0, "flyTo"); }}
+                        onPress={() => { if (c.lat && c.lng) { const z = cameraZoomRef.current < 15 ? 16 : cameraZoomRef.current; moveCamera([c.lng, c.lat], z, 0, 0, "flyTo"); } }}
                         activeOpacity={c.lat && c.lng ? 0.7 : 1}
                       >
                         <View style={{ width: 40, height: 40, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: c.needs_rescue ? "#FEE2E2" : "#FFF7ED" }}>
