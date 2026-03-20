@@ -1,28 +1,7 @@
 /**
- * CorroboratorsMapModal — Production Emergency Navigation
- *
- * Map:     @maplibre/maplibre-react-native + MapTiler Streets / Dark (auto night mode)
+ * CorroboratorsMapModal — Emergency Navigation
+ * Map: @maplibre/maplibre-react-native + MapTiler Streets
  * Routing: GraphHopper driving API
- *
- * Fixes applied in this version:
- *  [FIX-1]  Speed jumping — 8-sample rolling window + median filter + EMA smoothing
- *  [FIX-2]  Blue dot not updating — UserLocationLayer always rendered from live hook
- *  [FIX-3]  Polyline jumps — setRouteAhead only called when closestIdx actually changes
- *  [FIX-4]  Locate button: stamp lastProgrammaticMoveRef in handleLocate before moveCamera
- *  [FIX-5]  handleIncidentPress / handleCorroboratorPress: restore manual stamps
- *  [FIX-6]  Gyro / DR never activated — moved to separate useEffect([isNavigating])
- *           in useLocation so it correctly starts when navigation begins
- *
- * Honest note on "commercial map smoothness":
- *  Google Maps / Waze use proprietary map-matching and server-side road-snap APIs
- *  that are NOT available on free tiers. What we CAN do (and do here):
- *   - Kalman-filter GPS lat/lon
- *   - Snap dot to nearest route segment (projectOntoRoute)
- *   - Median + EMA speed smoothing
- *   - Gyro-fused heading (no compass lag)
- *   - Camera easeTo (300ms) with bearing lookahead so map rotates smoothly
- *   - Polyline only redraws when route index changes (not every GPS tick)
- *  This is the best possible with free GraphHopper + MapLibre + Expo GPS.
  */
 
 import React, {
@@ -43,8 +22,6 @@ import {
   ActivityIndicator,
   AppState,
   AppStateStatus,
-  Platform,
-  Vibration,
 } from "react-native";
 import MapLibreGL from "@maplibre/maplibre-react-native";
 import {
@@ -200,22 +177,12 @@ const SPEED_ZOOM: [number, number][] = [
 const GH_API_KEY   = "ac4ca203-9630-47b1-aeb4-8d4447587100";
 const GH_ROUTE_URL = `https://graphhopper.com/api/1/route?key=${GH_API_KEY}`;
 
-// ── Night mode ─────────────────────────────────────────────────────────────────
-
-function isNightTime(): boolean {
-  const h = new Date().getHours();
-  return h >= 18 || h < 6;
-}
-
 const MAPTILER_KEY = "XTXjcHDPMSRZi9uVEw8c";
 
-function buildMapStyle(dark: boolean): string {
-  const style = dark ? "streets-v2-dark" : "streets-v2";
+function buildMapStyle(): string {
+  const style = "streets-v2";
   return JSON.stringify({
     version: 8,
-    // Glyphs are required for SymbolLayer text (pin labels, numbers).
-    // Without this, all text/icon layers silently fail on raster-only styles.
-    glyphs: `https://api.maptiler.com/fonts/{fontstack}/{range}.pbf?key=${MAPTILER_KEY}`,
     sources: {
       maptiler: {
         type:      "raster",
@@ -336,18 +303,6 @@ function getManeuverIcon(maneuver: string, modifier: string) {
   }
   if (maneuver === "roundabout") return CornerUpRight;
   return ArrowUp;
-}
-
-function buildInstruction(step: any): string {
-  const maneuver = step.maneuver?.type ?? "", modifier = step.maneuver?.modifier ?? "";
-  const name = step.name ? `onto ${step.name}` : "";
-  if (maneuver === "depart")     return `Head ${modifier} ${name}`.trim();
-  if (maneuver === "arrive")     return "You have arrived at your destination";
-  if (maneuver === "turn")       return `${modifier ? modifier.charAt(0).toUpperCase() + modifier.slice(1) : "Turn"} ${name}`.trim();
-  if (maneuver === "fork")       return `Keep ${modifier} ${name}`.trim();
-  if (maneuver === "merge")      return `Merge ${name}`.trim();
-  if (maneuver === "roundabout") return `${step.maneuver?.exit ? `Take exit ${step.maneuver.exit}` : "Take the roundabout"} ${name}`.trim();
-  return `Continue ${name}`.trim();
 }
 
 // ── GraphHopper routing ────────────────────────────────────────────────────────
@@ -544,130 +499,30 @@ const MapLayer = memo(function MapLayer({
         </>
       )}
 
-      {/* Incident pin — ShapeSource+CircleLayer works on raster styles (dark/light).
-           PointAnnotation with RN View children silently fails on MapTiler raster. */}
-      {incidentLat != null && incidentLng != null && (() => {
-        const incidentGeoJSON: GeoJSON.Feature<GeoJSON.Point> = {
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [incidentLng, incidentLat] },
-          properties: { type: "incident" },
-        };
-        return (
-          <MapLibreGL.ShapeSource
-            id="incident-pin-src"
-            shape={incidentGeoJSON}
-            onPress={onIncidentPress}
-          >
-            {/* White border ring */}
-            <MapLibreGL.CircleLayer
-              id="incident-pin-border"
-              style={{
-                circleRadius:      26,
-                circleColor:       "white",
-                circlePitchAlignment: "map" as any,
-              } as any}
-            />
-            {/* Colored fill */}
-            <MapLibreGL.CircleLayer
-              id="incident-pin-fill"
-              style={{
-                circleRadius:      22,
-                circleColor:       incidentColor,
-                circlePitchAlignment: "map" as any,
-              } as any}
-            />
-            {/* Icon letter — works on both light and dark raster styles */}
-            <MapLibreGL.SymbolLayer
-              id="incident-pin-label"
-              style={{
-                textField:        incidentType === "fire" ? "🔥" : incidentType === "flood" ? "🌊" : "⚠",
-                textSize:         16,
-                textAnchor:       "center" as any,
-                textAllowOverlap: true,
-                iconAllowOverlap: true,
-              } as any}
-            />
-          </MapLibreGL.ShapeSource>
-        );
-      })()}
+      {/* Incident pin */}
+      {incidentLat != null && incidentLng != null && (
+        <MapLibreGL.PointAnnotation id="incident-pin" coordinate={[incidentLng, incidentLat]} onSelected={onIncidentPress}>
+          <View style={{ backgroundColor: incidentColor, borderColor: "white", borderWidth: 3, width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", elevation: 10, shadowColor: incidentColor, shadowOpacity: 0.5, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } }}>
+            <IncidentIcon size={22} color="white" />
+          </View>
+        </MapLibreGL.PointAnnotation>
+      )}
 
-      {/* Corroborator pins — same ShapeSource approach */}
-      {(() => {
-        const valid = corroborators.filter((c) => c.lat && c.lng);
-        if (valid.length === 0) return null;
-        const fc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
-          type: "FeatureCollection",
-          features: valid.map((c, i) => ({
-            type: "Feature",
-            geometry: { type: "Point", coordinates: [c.lng!, c.lat!] },
-            properties: {
-              id:           c.resident_id,
-              needs_rescue: c.needs_rescue ? 1 : 0,
-              label:        c.needs_rescue ? "!" : String(i + 1),
-            },
-          })),
-        };
-        return (
-          <MapLibreGL.ShapeSource
-            id="corr-pins-src"
-            shape={fc}
-            onPress={(e: any) => {
-              const feat = e.features?.[0];
-              if (!feat) return;
-              const found = corroborators.find(c => c.resident_id === feat.properties?.id);
-              if (found) onCorroboratorPress(found);
-            }}
-          >
-            {/* Rescue pulse ring */}
-            <MapLibreGL.CircleLayer
-              id="corr-rescue-ring"
-              filter={["==", ["get", "needs_rescue"], 1]}
-              style={{
-                circleRadius:      28,
-                circleColor:       "rgba(239,68,68,0)",
-                circleStrokeColor: "rgba(239,68,68,0.5)",
-                circleStrokeWidth: 2,
-                circlePitchAlignment: "map" as any,
-              } as any}
-            />
-            {/* White border */}
-            <MapLibreGL.CircleLayer
-              id="corr-border"
-              style={{
-                circleRadius:      22,
-                circleColor:       "white",
-                circlePitchAlignment: "map" as any,
-              } as any}
-            />
-            {/* Fill — red for rescue, orange for normal */}
-            <MapLibreGL.CircleLayer
-              id="corr-fill"
-              style={{
-                circleRadius: 19,
-                circleColor: [
-                  "case",
-                  ["==", ["get", "needs_rescue"], 1], "#ef4444",
-                  "#f97316",
-                ] as any,
-                circlePitchAlignment: "map" as any,
-              } as any}
-            />
-            {/* Number / ! label */}
-            <MapLibreGL.SymbolLayer
-              id="corr-label"
-              style={{
-                textField:       ["get", "label"] as any,
-                textSize:        13,
-                textColor:       "white",
-                textFont:        ["Open Sans Bold", "Arial Unicode MS Bold"] as any,
-                textAnchor:      "center" as any,
-                textAllowOverlap: true,
-                iconAllowOverlap: true,
-              } as any}
-            />
-          </MapLibreGL.ShapeSource>
-        );
-      })()}
+      {/* Corroborator pins */}
+      {corroborators.filter((c) => c.lat && c.lng).map((c, i) => (
+        <MapLibreGL.PointAnnotation key={c.resident_id} id={`corr-${c.resident_id}`} coordinate={[c.lng!, c.lat!]} onSelected={() => onCorroboratorPress(c)}>
+          <View style={{ alignItems: "center" }}>
+            <View style={{ backgroundColor: c.needs_rescue ? "#ef4444" : "#f97316", borderColor: "white", borderWidth: 2.5, width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", elevation: 8, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } }}>
+              {c.needs_rescue
+                ? <AlertTriangle size={16} color="white" />
+                : <Text style={{ color: "white", fontSize: 13, fontWeight: "bold" }}>{i + 1}</Text>}
+            </View>
+            {c.needs_rescue && (
+              <View style={{ position: "absolute", width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: "#ef444480", top: -6, left: -6 }} />
+            )}
+          </View>
+        </MapLibreGL.PointAnnotation>
+      ))}
     </>
   );
 }, (prev, next) =>
@@ -684,11 +539,14 @@ const MapLayer = memo(function MapLayer({
 
 // ── Heading cone helpers ───────────────────────────────────────────────────────
 
+// Quantize to 3° buckets — cone only redraws every 3° of actual turn,
+// eliminating gyro jitter without any visible lag.
 const CONE_BUCKET = 3;
 function quantizeHeading(h: number): number {
   return Math.round(h / CONE_BUCKET) * CONE_BUCKET;
 }
 
+// Single polygon cone — one shape, one fill layer, no multi-ring overhead.
 function buildCone(
   lat: number, lon: number,
   headingDeg: number,
@@ -696,7 +554,7 @@ function buildCone(
   fov = 70,
   steps = 40,
 ): GeoJSON.Feature<GeoJSON.Polygon> {
-  const R      = 6_371_000;
+  const R      = 6371000;
   const toRad  = (d: number) => (d * Math.PI) / 180;
   const toDeg  = (r: number) => (r * 180) / Math.PI;
   const latCos = Math.cos(toRad(lat));
@@ -713,8 +571,7 @@ function buildCone(
 }
 
 // ── UserLocationLayer ──────────────────────────────────────────────────────────
-// Kept separate from MapLayer so heading updates never cause route/markers to redraw.
-// [FIX-2] Always rendered from locationHook — not from props that may be null.
+// Separate memo — heading updates NEVER re-render MapLayer (routes/markers).
 
 interface UserLocationLayerProps {
   lat: number;
@@ -724,40 +581,31 @@ interface UserLocationLayerProps {
   zoom: number;
 }
 
-// Meters-per-pixel at a given zoom and latitude.
-function metersPerPixel(zoom: number, lat: number): number {
-  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
-}
-
 const UserLocationLayer = memo(function UserLocationLayer({
   lat, lon, heading, accuracy, zoom,
 }: UserLocationLayerProps) {
   const qHeading = heading != null ? quantizeHeading(heading) : null;
 
-  // Cone radius scales with zoom so it always appears ~80px long on screen.
-  // At zoom 17 (street level) ~10m. At zoom 12 (city) ~300m.
+  // Cone radius: ~30px on screen at any zoom level, like Google Maps.
   const coneRadiusM = useMemo(() => {
-    const mpp = metersPerPixel(zoom, lat);
-    return Math.min(2000, Math.max(30, mpp * 80));
+    const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
+    return Math.min(500, Math.max(10, mpp * 30));
   }, [zoom, lat]);
 
   const coneGeoJSON = useMemo(
     () => qHeading != null ? buildCone(lat, lon, qHeading, coneRadiusM) : null,
     [lat, lon, qHeading, coneRadiusM],
   );
-
   const posGeoJSON = useMemo((): GeoJSON.Feature<GeoJSON.Point> => ({
     type: "Feature",
     geometry: { type: "Point", coordinates: [lon, lat] },
     properties: {},
   }), [lat, lon]);
-
-  // Accuracy halo also zoom-aware
   const accuracyPx = useMemo(() => {
     if (accuracy == null) return 18;
-    const mpp = metersPerPixel(zoom, lat);
-    return Math.min(200, Math.max(10, accuracy / mpp));
-  }, [zoom, lat, accuracy]);
+    const mpp = (156543 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, 16);
+    return Math.min(80, Math.max(10, accuracy / mpp));
+  }, [lat, accuracy]);
 
   return (
     <>
@@ -811,11 +659,11 @@ const UserLocationLayer = memo(function UserLocationLayer({
   );
 },
 // Custom comparator — skip re-render unless position/heading/accuracy meaningfully changed
-(prev, next) =>
+ (prev, next) =>
   quantizeHeading(prev.heading ?? 0) === quantizeHeading(next.heading ?? 0) &&
-  Math.round(prev.lat * 100_000) === Math.round(next.lat * 100_000) &&
-  Math.round(prev.lon * 100_000) === Math.round(next.lon * 100_000) &&
-  prev.accuracy === next.accuracy &&
+  Math.round(prev.lat * 100000) === Math.round(next.lat * 100000)           &&
+  Math.round(prev.lon * 100000) === Math.round(next.lon * 100000)           &&
+  prev.accuracy === next.accuracy                                            &&
   Math.round(prev.zoom * 2) === Math.round(next.zoom * 2)
 );
 
@@ -825,14 +673,9 @@ export default function CorroboratorsMapModal({
   visible, onClose, incident, corroborators,
   responderLat, responderLon,
 }: CorroboratorsMapModalProps) {
-  const [isNight,      setIsNight]      = useState(isNightTime());
   const [isNavigating, setIsNavigating] = useState(false);
-  const mapStyle = buildMapStyle(isNight);
-
-  useEffect(() => {
-    const t = setInterval(() => setIsNight(isNightTime()), 60_000);
-    return () => clearInterval(t);
-  }, []);
+  // Always light map — dark mode removed
+  const mapStyle = buildMapStyle();
 
   // Always use the internal hook — this is the single source of truth for
   // position/heading/speed inside the modal. isNavigating activates gyro + DR.
@@ -853,20 +696,27 @@ export default function CorroboratorsMapModal({
   const mapViewRef  = useRef<any>(null);
   const cameraRef   = useRef<any>(null);
 
-  // Camera is controlled 100% imperatively via cameraRef.current.setCamera().
-  // NO declarative centerCoordinate/zoomLevel props on <Camera> — those
-  // re-apply on every React re-render causing the rubber-band snap-back bug.
-  // See: github.com/maplibre/maplibre-react-native/issues/530
-  //      github.com/maplibre/maplibre-react-native/issues/409
+  // Camera: only pass props while animation is active.
+  // Once onRegionDidChange fires, props are cleared to undefined so
+  // subsequent GPS re-renders never re-trigger a camera move.
+  const [cameraProps, setCameraProps] = useState<{
+    center:  [number, number];
+    zoom:    number;
+    heading: number;
+    pitch:   number;
+    anim:    string;
+    dur:     number;
+  } | null>(null);
+
   const cameraCenterRef = useRef<[number, number]>([
     incident.longitude ?? 120.9842,
     incident.latitude  ?? 14.5995,
   ]);
   const cameraZoomRef = useRef(14);
 
-  // [FIX-4,5] This ref is updated by BOTH handleLocate AND the GPS navigation
-  // effect so the programmatic guard window stays fresh on every camera move.
   const lastProgrammaticMoveRef = useRef<number>(0);
+
+  const cameraClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const moveCamera = useCallback((
     center: [number, number],
@@ -877,16 +727,18 @@ export default function CorroboratorsMapModal({
   ) => {
     cameraCenterRef.current = center;
     cameraZoomRef.current   = zoom;
-    // Imperative setCamera — does NOT trigger React re-render, never rubber-bands.
-    // animationMode as string: MapLibre accepts 'flyTo', 'easeTo', 'none'.
-    cameraRef.current?.setCamera({
-      centerCoordinate: center,
-      zoomLevel:        zoom,
-      heading,
-      pitch,
-      animationMode:    anim === "none" ? "none" : anim,
-      animationDuration: anim === "none" ? 0 : anim === "easeTo" ? 300 : 600,
-    });
+
+    const dur = anim === "none" ? 0 : anim === "easeTo" ? 300 : 600;
+
+    // Set props so Camera animates to this position
+    setCameraProps({ center, zoom, heading, pitch, anim, dur });
+
+    // Clear after animation completes + small buffer so re-renders
+    // during the animation don't re-trigger the move.
+    if (cameraClearTimerRef.current) clearTimeout(cameraClearTimerRef.current);
+    cameraClearTimerRef.current = setTimeout(() => {
+      setCameraProps(null);
+    }, dur + 100);
   }, []);
 
   // ── UI state ───────────────────────────────────────────────────────────────
@@ -906,6 +758,7 @@ export default function CorroboratorsMapModal({
   const [prevRouteAhead, setPrevRouteAhead] = useState<{ latitude: number; longitude: number }[]>([]);
   const [snappedLat,    setSnappedLat]    = useState<number | null>(null);
   const [snappedLon,    setSnappedLon]    = useState<number | null>(null);
+  const [currentZoom,   setCurrentZoom]   = useState(14);
   const [isOffline,     setIsOffline]     = useState(false);
   const [etaTime,       setEtaTime]       = useState<string | null>(null);
 
@@ -1255,8 +1108,14 @@ export default function CorroboratorsMapModal({
     isPanningRef.current = true;
   }, []);
 
-  const handleRegionDidChange = useCallback(() => {
+  const handleRegionDidChange = useCallback((feature: any) => {
     isPanningRef.current = false;
+    // Read actual map zoom so cone radius stays visible at all zoom levels
+    const z = feature?.properties?.zoomLevel ?? feature?.zoomLevel;
+    if (z != null && typeof z === "number") {
+      cameraZoomRef.current = z;
+      setCurrentZoom(z);
+    }
   }, []);
 
   const handleMapPress = useCallback(() => {
@@ -1484,9 +1343,9 @@ export default function CorroboratorsMapModal({
                   onDidFinishLoadingMap:  () => console.log("[Map] loaded"),
                 } as any)}
               >
-                {/* Camera — defaultSettings only for initial position.
-                    All subsequent moves go through cameraRef.current.setCamera()
-                    imperatively. Zero declarative props = zero rubber-band. */}
+                {/* Camera — props are only non-null while moveCamera animation runs.
+                    onRegionDidChange clears them to null, so GPS re-renders
+                    never re-apply the last position = no rubber band ever. */}
                 <MapLibreGL.Camera
                   ref={cameraRef}
                   {...({
@@ -1494,7 +1353,14 @@ export default function CorroboratorsMapModal({
                       centerCoordinate: [incident.longitude ?? 120.9842, incident.latitude ?? 14.5995],
                       zoomLevel: 14,
                     },
+                    centerCoordinate: cameraProps?.center,
+                    zoomLevel:        cameraProps?.zoom,
+                    heading:          cameraProps?.heading,
+                    pitch:            cameraProps?.pitch,
+                    animationMode:    cameraProps?.anim ?? "flyTo",
+                    animationDuration: cameraProps?.dur ?? 600,
                     followUserLocation: false,
+                    allowUpdates:     true,
                   } as any)}
                 />
 
@@ -1508,7 +1374,7 @@ export default function CorroboratorsMapModal({
                     lon={snappedLon ?? userLon}
                     heading={userHeading}
                     accuracy={locationHook.accuracy}
-                    zoom={cameraZoomRef.current}
+                    zoom={currentZoom}
                   />
                 )}
 
