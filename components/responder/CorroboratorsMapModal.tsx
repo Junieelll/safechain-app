@@ -657,9 +657,7 @@ const UserLocationLayer = memo(function UserLocationLayer({
       </MapLibreGL.ShapeSource>
     </>
   );
-},
-// Custom comparator — skip re-render unless position/heading/accuracy meaningfully changed
- (prev, next) =>
+}, (prev, next) =>
   quantizeHeading(prev.heading ?? 0) === quantizeHeading(next.heading ?? 0) &&
   Math.round(prev.lat * 100000) === Math.round(next.lat * 100000)           &&
   Math.round(prev.lon * 100000) === Math.round(next.lon * 100000)           &&
@@ -1099,8 +1097,21 @@ export default function CorroboratorsMapModal({
   // Solution: only unlock following when we KNOW a human finger is on the screen.
   // userTouchActiveRef is set true on touchStart and false on touchEnd/locate.
   // onRegionIsChanging then only acts when a real touch is active.
-  const handleRegionIsChanging = useCallback(() => {
-    if (!userTouchActiveRef.current) return; // programmatic move — ignore
+  const lastZoomUpdateRef = useRef(0);
+
+  const handleRegionIsChanging = useCallback((feature: any) => {
+    // Update zoom live during pinch — throttled to ~10Hz so cone scales
+    // smoothly without flooding React with state updates every frame
+    const z = feature?.properties?.zoomLevel ?? feature?.zoomLevel;
+    if (z != null && typeof z === "number") {
+      cameraZoomRef.current = z;
+      const now = Date.now();
+      if (now - lastZoomUpdateRef.current > 100) {
+        lastZoomUpdateRef.current = now;
+        setCurrentZoom(z);
+      }
+    }
+    if (!userTouchActiveRef.current) return;
     if (!isFollowingRef.current) return;
     isFollowingRef.current = false;
     setIsFollowingNav(false);
@@ -1110,7 +1121,6 @@ export default function CorroboratorsMapModal({
 
   const handleRegionDidChange = useCallback((feature: any) => {
     isPanningRef.current = false;
-    // Read actual map zoom so cone radius stays visible at all zoom levels
     const z = feature?.properties?.zoomLevel ?? feature?.zoomLevel;
     if (z != null && typeof z === "number") {
       cameraZoomRef.current = z;
