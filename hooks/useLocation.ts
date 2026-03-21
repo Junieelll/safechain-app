@@ -2,6 +2,31 @@ import * as Location from "expo-location";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { Accelerometer, Barometer, DeviceMotion } from "expo-sensors";
+import * as Device from "expo-device";
+
+// ── Device tier detection ─────────────────────────────────────────────────────
+// Picks DeviceMotion interval based on device capability so compass mode
+// is smooth on high-end phones without dropping frames on budget ones.
+//
+//  High   (≥6GB RAM or iOS)  → 16ms  (~60Hz) — flagship Android / all iPhone
+//  Medium (4–5GB RAM)        → 33ms  (~30Hz) — mid-range Android
+//  Low    (<4GB RAM)         → 50ms  (~20Hz) — budget Android
+//
+// We read RAM once at module load — it never changes during a session.
+// iOS doesn't expose RAM via expo-device so we always use 16ms there
+// (iOS sensor stack is efficient enough to handle it).
+
+function getDeviceMotionInterval(): number {
+  if (Platform.OS === "ios") return 16; // CoreMotion handles 60Hz efficiently
+  const ram = Device.totalMemory; // bytes, or null if unavailable
+  if (ram == null) return 50; // unknown — safe default
+  const gb = ram / (1024 ** 3);
+  if (gb >= 6) return 16;  // flagship
+  if (gb >= 4) return 33;  // mid-range
+  return 50;               // budget
+}
+
+const DEVICE_MOTION_INTERVAL = getDeviceMotionInterval();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WHY DeviceMotion for heading?
@@ -328,7 +353,7 @@ export function useLocation(options?: { isNavigating?: boolean }) {
       // smooth even on the idle map screen.
       const isAvailable = await DeviceMotion.isAvailableAsync();
       if (isAvailable) {
-        DeviceMotion.setUpdateInterval(50); // 20Hz — matches Google Maps refresh rate
+        DeviceMotion.setUpdateInterval(DEVICE_MOTION_INTERVAL);
 
         deviceMotionSub = DeviceMotion.addListener(({ rotation }) => {
           if (!rotation) return;

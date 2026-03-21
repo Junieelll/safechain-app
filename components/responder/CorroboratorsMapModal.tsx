@@ -22,6 +22,7 @@ import {
   ActivityIndicator,
   AppState,
   AppStateStatus,
+  Platform,
 } from "react-native";
 import MapLibreGL from "@maplibre/maplibre-react-native";
 import {
@@ -723,11 +724,6 @@ export default function CorroboratorsMapModal({
 
     setCameraProps({ center, zoom, heading, pitch, anim, dur });
 
-    // In heading-up mode, updates are continuous (20Hz) so never clear props —
-    // clearing mid-stream causes the map to snap back between frames (the bounce).
-    // For all other moves, clear after animation so re-renders don't re-apply.
-    if (locateModeRef.current === 'heading') return;
-
     if (cameraClearTimerRef.current) clearTimeout(cameraClearTimerRef.current);
     cameraClearTimerRef.current = setTimeout(() => {
       setCameraProps(null);
@@ -814,14 +810,23 @@ export default function CorroboratorsMapModal({
     if (route) return;
     if (!userLat || !userLon || userHeading == null) return;
     lastProgrammaticMoveRef.current = Date.now();
-    moveCamera(
-      [userLon, userLat],
-      cameraZoomRef.current,
-      userHeading,
-      0,
-      'easeTo',
-      120,  // 120ms > 50ms DeviceMotion interval = overlapping animations = fluid
-    );
+    // Bypass React state entirely for heading-up — call setCamera imperatively.
+    // Going through setCameraProps → re-render → Camera prop introduces
+    // React batching latency that makes rotation feel like it accelerates.
+    // Direct setCamera fires synchronously on the native thread at DeviceMotion rate.
+    //
+    // animationDuration = 2× DeviceMotion interval so each animation overlaps
+    // the next, creating continuous fluid rotation regardless of device tier.
+    const interval = Platform.OS === "ios" ? 16
+      : (() => { try { const Device = require("expo-device"); const gb = (Device.totalMemory ?? 0) / (1024 ** 3); return gb >= 6 ? 16 : gb >= 4 ? 33 : 50; } catch { return 50; } })();
+    cameraRef.current?.setCamera({
+      centerCoordinate: [userLon, userLat],
+      zoomLevel:        cameraZoomRef.current,
+      heading:          userHeading,
+      pitch:            0,
+      animationMode:    "easeTo",
+      animationDuration: interval * 2,
+    });
   }, [userHeading, locateMode, route]);
 
   // ── AppState: cache route on background ───────────────────────────────────
