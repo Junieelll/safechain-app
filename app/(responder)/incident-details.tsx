@@ -204,14 +204,7 @@ export default function IncidentDetails() {
   // Offline → seed from cache immediately so screen is usable without internet
   const cachedIncident = (() => {
     if (!cached) return null;
-    try {
-      const d = JSON.parse(cached) as IncidentDetail;
-      return {
-        ...d,
-        is_false_alarm: Boolean(d.is_false_alarm),
-        is_wrong_type:  Boolean(d.is_wrong_type),
-      };
-    } catch { return null; }
+    try { return JSON.parse(cached) as IncidentDetail; } catch { return null; }
   })();
 
   const [incident, setIncident] = useState<IncidentDetail | null>(
@@ -272,11 +265,7 @@ export default function IncidentDetails() {
       );
       if (res.data.success && res.data.data) {
         const data = res.data.data;
-        setIncident({
-          ...data,
-          is_false_alarm: Boolean(data.is_false_alarm),
-          is_wrong_type:  Boolean(data.is_wrong_type),
-        });
+        setIncident(data);
         if (data.status === "responding") {
           const saved = await loadSubStatus(id);
           setSubStatus(saved ?? "arrived");
@@ -764,6 +753,62 @@ export default function IncidentDetails() {
                 </View>
               </LinearGradient>
             </View>
+
+            {/* ── Flag Banner ─────────────────────────────────────────── */}
+            {(incident.is_wrong_type || incident.is_false_alarm) && (
+              <View className="px-6 -mt-3 mb-4">
+                <TouchableOpacity
+                  onPress={() => setFlagModalVisible(true)}
+                  activeOpacity={0.85}
+                  className={`flex-row items-center gap-3 rounded-2xl px-4 py-3.5 ${
+                    incident.is_wrong_type ? "bg-blue-50" : "bg-orange-50"
+                  }`}
+                >
+                  <View
+                    className={`w-8 h-8 rounded-xl items-center justify-center ${
+                      incident.is_wrong_type ? "bg-blue-100" : "bg-orange-100"
+                    }`}
+                  >
+                    {incident.is_wrong_type ? (
+                      <ShieldAlert size={16} color="#3B82F6" />
+                    ) : (
+                      <Flag size={16} color="#EA580C" />
+                    )}
+                  </View>
+                  <View className="flex-1">
+                    <Text
+                      className={`text-xs font-semibold ${
+                        incident.is_wrong_type ? "text-blue-600" : "text-orange-600"
+                      }`}
+                      style={{ fontFamily: "Poppins_600SemiBold" }}
+                    >
+                      {incident.is_wrong_type
+                        ? "Flagged: Wrong Emergency Type"
+                        : "Flagged: False Alarm"}
+                    </Text>
+                    {incident.flag_reason && (
+                      <Text
+                        className={`text-[11px] mt-0.5 ${
+                          incident.is_wrong_type ? "text-blue-400" : "text-orange-400"
+                        }`}
+                        style={{ fontFamily: "Poppins_400Regular" }}
+                        numberOfLines={1}
+                      >
+                        {incident.flag_reason}
+                      </Text>
+                    )}
+                  </View>
+                  <Text
+                    className={`text-[10px] ${
+                      incident.is_wrong_type ? "text-blue-400" : "text-orange-400"
+                    }`}
+                    style={{ fontFamily: "Poppins_400Regular" }}
+                  >
+                    Tap to view
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             {/* ── Rescue Banner ───────────────────────────────────────── */}
             {(() => {
