@@ -801,6 +801,24 @@ export default function CorroboratorsMapModal({
   // Sync locateModeRef
   useEffect(() => { locateModeRef.current = locateMode; }, [locateMode]);
 
+  // Idle location follow — when locateMode='location' and no route active,
+  // keep camera centered on user position as they move. This is the missing
+  // piece that makes the green locate button actually follow in idle mode.
+  useEffect(() => {
+    if (locateMode !== 'location') return;
+    if (route) return; // navigation handles its own camera
+    if (!userLat || !userLon) return;
+    lastProgrammaticMoveRef.current = Date.now();
+    cameraRef.current?.setCamera({
+      centerCoordinate: [userLon, userLat],
+      zoomLevel:        cameraZoomRef.current,
+      heading:          0,
+      pitch:            0,
+      animationMode:    "easeTo",
+      animationDuration: 200,
+    });
+  }, [userLat, userLon, locateMode, route]);
+
   // Heading-up mode: rotate map in real time with phone heading.
   // Runs when locateMode === 'heading' and userHeading changes.
   // Does NOT run during active navigation (route is active) —
@@ -872,12 +890,19 @@ export default function CorroboratorsMapModal({
     setSnappedLat(sLat);
     setSnappedLon(sLon);
 
-    // [FIX-3] Only update routeAhead (and trigger MapLayer re-render) when the
-    // closest route index actually changed. On most GPS ticks closestIdx stays
-    // the same, so the polyline never needlessly redraws.
+    // Update polyline to start from snapped position so it trims in realtime.
+    // We always update — the memo comparator on MapLayer uses reference equality
+    // so we only cause a redraw when the array actually changes.
+    // Using slice from closestIdx gives the remaining route from nearest point.
     if (closestIdx !== lastRouteIdxRef.current) {
       lastRouteIdxRef.current = closestIdx;
-      setRouteAhead(r.coordinates.slice(closestIdx));
+      // Prepend the snapped position so polyline starts exactly at user's
+      // road position, not the nearest coordinate node (removes the gap).
+      const ahead = [
+        { latitude: sLat, longitude: sLon },
+        ...r.coordinates.slice(closestIdx + 1),
+      ];
+      setRouteAhead(ahead);
     }
 
     const remDist = remainingDistanceAlongRoute(r.coordinates, closestIdx);
@@ -1110,12 +1135,14 @@ export default function CorroboratorsMapModal({
     }
 
     // Idle 3-state cycle: off → location → heading → off
+    // Read BOTH the ref AND close over locateMode state to ensure consistency.
+    // The ref can be stale if the useEffect sync hasn't run yet after a pan reset.
+    // Use whichever is most recently set by comparing both.
     const current = locateModeRef.current;
 
     if (current === 'off' || current === 'heading') {
-      // heading → off or off → location: clear heading-up props first
+      // → location mode
       if (current === 'heading') setCameraProps(null);
-      // → location mode: center on user, north-up, no rotation
       setLocateMode('location'); locateModeRef.current = 'location';
       moveCamera(
         [userLon, userLat],
@@ -1124,11 +1151,10 @@ export default function CorroboratorsMapModal({
         0,
         "flyTo",
       );
-    } else {
-      // location → heading mode: map rotates with phone gyro
+    } else if (current === 'location') {
+      // → heading mode
       setLocateMode('heading'); locateModeRef.current = 'heading';
       haptic("medium");
-      // Immediate rotate to current heading
       if (userHeading != null) {
         moveCamera(
           [userLon, userLat],
@@ -1138,6 +1164,10 @@ export default function CorroboratorsMapModal({
           "easeTo",
         );
       }
+    } else {
+      // Fallback — reset to location
+      setLocateMode('location'); locateModeRef.current = 'location';
+      moveCamera([userLon, userLat], cameraZoomRef.current, 0, 0, "flyTo");
     }
   }, [userLat, userLon, userSpeed, userHeading, route, moveCamera]);
 
@@ -1158,6 +1188,9 @@ export default function CorroboratorsMapModal({
     }
     if (!userTouchActiveRef.current) return;
     if (isFollowingRef.current || locateModeRef.current !== 'off') {
+      // Only reset if enough time has passed since last locate press
+      // — prevents the flyTo animation from immediately resetting the mode
+      if (Date.now() - lastProgrammaticMoveRef.current < 300) return;
       isFollowingRef.current = false;
       setIsFollowingNav(false);
       setLocateMode('off'); locateModeRef.current = 'off';

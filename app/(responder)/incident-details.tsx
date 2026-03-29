@@ -90,7 +90,9 @@ interface IncidentDetail {
   created_at: string;
   updated_at: string;
   is_false_alarm?: boolean;
+  is_wrong_type?: boolean;
   flag_reason?: string | null;
+  flag_type?: "false_alarm" | "wrong_type" | null;
   responder_name: string | null;
   responder_avatar: string | null;
   confidence_score?: number;
@@ -215,7 +217,9 @@ export default function IncidentDetails() {
   const [updating, setUpdating] = useState(false);
   const [subStatus, setSubStatus] = useState<SubStatus>("arrived");
   const [notes, setNotes] = useState("");
+  const [flagPickerVisible, setFlagPickerVisible] = useState(false);
   const [flagModalVisible, setFlagModalVisible] = useState(false);
+  const [flagType, setFlagType] = useState<"false_alarm" | "wrong_type">("false_alarm");
   const [flagReason, setFlagReason] = useState("");
   const [flagging, setFlagging] = useState(false);
   const [mapModalVisible, setMapModalVisible] = useState(false);
@@ -326,7 +330,12 @@ export default function IncidentDetails() {
     setFlagging(true);
 
     try {
-      const res = await apiClient.post("/incidents/flag_incident.php", {
+      const endpoint =
+        flagType === "wrong_type"
+          ? "/incidents/flag_wrong_type.php"
+          : "/incidents/flag_incident.php";
+
+      const res = await apiClient.post(endpoint, {
         incidentId: incident.id,
         userId: incident.reporter_id,
         flaggedBy: user?.user_id,
@@ -335,19 +344,33 @@ export default function IncidentDetails() {
 
       if (res.data.success) {
         setIncident((prev) =>
-          prev ? { ...prev, is_false_alarm: true } : prev,
+          prev
+            ? {
+                ...prev,
+                is_false_alarm: flagType === "false_alarm" ? true : prev.is_false_alarm,
+                is_wrong_type: flagType === "wrong_type" ? true : prev.is_wrong_type,
+                flag_type: flagType,
+                flag_reason: flagReason.trim(),
+              }
+            : prev,
         );
         setFlagModalVisible(false);
         setFlagReason("");
 
-        const { falseCount, autoRestricted } = res.data.data; // ← destructure from .data.data
-
-        showToast({
-          message: autoRestricted
-            ? "Flagged. User auto-suspended after 3 false reports."
-            : `Incident flagged. User now has ${falseCount} false report(s).`,
-          type: "warning",
-        });
+        if (flagType === "false_alarm") {
+          const { falseCount, autoRestricted } = res.data.data;
+          showToast({
+            message: autoRestricted
+              ? "Flagged. User auto-suspended after 3 false reports."
+              : `Incident flagged. User now has ${falseCount} false report(s).`,
+            type: "warning",
+          });
+        } else {
+          showToast({
+            message: "Incident flagged as wrong emergency type.",
+            type: "warning",
+          });
+        }
       } else {
         showToast({
           message: res.data.error || "Failed to flag incident.",
@@ -362,7 +385,7 @@ export default function IncidentDetails() {
     } finally {
       setFlagging(false);
     }
-  }, [incident, flagReason, user, showToast]);
+  }, [incident, flagReason, flagType, user, showToast]);
 
   // ── Update main status ────────────────────────────────────────────────────
   const updateStatus = useCallback(
@@ -649,18 +672,19 @@ export default function IncidentDetails() {
 
             {incident.status === "resolved" &&
             incident.dispatched_to === user?.user_id &&
-            !incident.is_false_alarm ? (
+            !incident.is_false_alarm &&
+            !incident.is_wrong_type ? (
               <TouchableOpacity
                 className="w-10 h-10 bg-orange-50 rounded-2xl items-center justify-center"
-                onPress={() => setFlagModalVisible(true)}
+                onPress={() => setFlagPickerVisible(true)}
               >
                 <Flag size={18} color="#EA580C" />
               </TouchableOpacity>
-            ) : incident.is_false_alarm ? (
-              // Already flagged — now tappable to view reason
+            ) : incident.is_false_alarm || incident.is_wrong_type ? (
+              // Already flagged — tappable to view reason
               <TouchableOpacity
                 className="w-10 h-10 bg-red-50 rounded-2xl items-center justify-center"
-                onPress={() => setFlagModalVisible(true)} // ← was a View, now tappable
+                onPress={() => setFlagModalVisible(true)}
               >
                 <Flag size={18} color="#EF4444" fill="#EF4444" />
               </TouchableOpacity>
@@ -1358,10 +1382,107 @@ export default function IncidentDetails() {
 
       <AddEvidenceSheet ref={addEvidenceSheetRef} incidentId={incident.id} />
 
+      {/* ── Flag Type Picker ─────────────────────────────────────────────── */}
+      {flagPickerVisible && (
+        <View className="absolute inset-0 bg-black/50 items-center justify-center px-6 z-[999]">
+          <View className="bg-white rounded-3xl p-6 w-full">
+            <View className="flex-row items-center gap-3 mb-5">
+              <View className="w-11 h-11 rounded-2xl bg-orange-50 items-center justify-center">
+                <Flag size={20} color="#EA580C" />
+              </View>
+              <View className="flex-1">
+                <Text
+                  className="text-gray-900 text-base"
+                  style={{ fontFamily: "Poppins_600SemiBold" }}
+                >
+                  Flag Incident
+                </Text>
+                <Text
+                  className="text-gray-400 text-xs mt-0.5"
+                  style={{ fontFamily: "Poppins_400Regular" }}
+                >
+                  What type of flag do you want to submit?
+                </Text>
+              </View>
+            </View>
+
+            {/* Option: False Alarm */}
+            <TouchableOpacity
+              onPress={() => {
+                setFlagPickerVisible(false);
+                setFlagType("false_alarm");
+                setFlagModalVisible(true);
+              }}
+              activeOpacity={0.8}
+              className="flex-row items-center gap-4 bg-orange-50 rounded-2xl p-4 mb-3"
+            >
+              <View className="w-10 h-10 rounded-xl bg-orange-100 items-center justify-center">
+                <Flag size={18} color="#EA580C" />
+              </View>
+              <View className="flex-1">
+                <Text
+                  className="text-gray-900 text-sm"
+                  style={{ fontFamily: "Poppins_600SemiBold" }}
+                >
+                  False Alarm
+                </Text>
+                <Text
+                  className="text-gray-500 text-[11px] mt-0.5"
+                  style={{ fontFamily: "Poppins_400Regular" }}
+                >
+                  No emergency occurred — report was fabricated or mistaken
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            {/* Option: Wrong Emergency Type */}
+            <TouchableOpacity
+              onPress={() => {
+                setFlagPickerVisible(false);
+                setFlagType("wrong_type");
+                setFlagModalVisible(true);
+              }}
+              activeOpacity={0.8}
+              className="flex-row items-center gap-4 bg-blue-50 rounded-2xl p-4 mb-5"
+            >
+              <View className="w-10 h-10 rounded-xl bg-blue-100 items-center justify-center">
+                <ShieldAlert size={18} color="#3B82F6" />
+              </View>
+              <View className="flex-1">
+                <Text
+                  className="text-gray-900 text-sm"
+                  style={{ fontFamily: "Poppins_600SemiBold" }}
+                >
+                  Wrong Emergency Type
+                </Text>
+                <Text
+                  className="text-gray-500 text-[11px] mt-0.5"
+                  style={{ fontFamily: "Poppins_400Regular" }}
+                >
+                  Emergency happened but reporter selected the wrong category
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setFlagPickerVisible(false)}
+              className="py-3.5 rounded-2xl bg-gray-100 items-center"
+            >
+              <Text
+                className="text-gray-500 text-sm"
+                style={{ fontFamily: "Poppins_600SemiBold" }}
+              >
+                Cancel
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       {flagModalVisible && (
         <View className="absolute inset-0 bg-black/50 items-center justify-center px-6 z-[999]">
           <View className="bg-white rounded-3xl p-6 w-full">
-            {incident.is_false_alarm ? (
+            {incident.is_false_alarm || incident.is_wrong_type ? (
               // ── Already flagged — show read-only info ──────────────────────
               <>
                 <View className="flex-row items-center gap-3 mb-4">
@@ -1373,7 +1494,9 @@ export default function IncidentDetails() {
                       className="text-gray-900 text-base"
                       style={{ fontFamily: "Poppins_600SemiBold" }}
                     >
-                      Flagged as False Alarm
+                      {incident.is_wrong_type
+                        ? "Flagged as Wrong Emergency Type"
+                        : "Flagged as False Alarm"}
                     </Text>
                     <Text
                       className="text-gray-400 text-xs mt-0.5"
@@ -1412,40 +1535,65 @@ export default function IncidentDetails() {
                 </TouchableOpacity>
               </>
             ) : (
-              // ── Normal flag form ───────────────────────────────────────────
+              // ── Flag form (false alarm OR wrong type) ──────────────────────
               <>
                 {/* Header */}
                 <View className="flex-row items-center gap-3 mb-2">
-                  <View className="w-11 h-11 rounded-2xl bg-orange-50 items-center justify-center">
-                    <Flag size={20} color="#EA580C" />
+                  <View
+                    className={`w-11 h-11 rounded-2xl items-center justify-center ${
+                      flagType === "wrong_type" ? "bg-blue-50" : "bg-orange-50"
+                    }`}
+                  >
+                    {flagType === "wrong_type" ? (
+                      <ShieldAlert size={20} color="#3B82F6" />
+                    ) : (
+                      <Flag size={20} color="#EA580C" />
+                    )}
                   </View>
                   <View className="flex-1">
                     <Text
                       className="text-gray-900 text-base"
                       style={{ fontFamily: "Poppins_600SemiBold" }}
                     >
-                      Flag as False Alarm
+                      {flagType === "wrong_type"
+                        ? "Flag as Wrong Emergency Type"
+                        : "Flag as False Alarm"}
                     </Text>
                     <Text
                       className="text-gray-400 text-xs mt-0.5"
                       style={{ fontFamily: "Poppins_400Regular" }}
                     >
-                      This will lower the resident&apos;s report priority
+                      {flagType === "wrong_type"
+                        ? "Emergency occurred but wrong type was selected"
+                        : "This will lower the resident's report priority"}
                     </Text>
                   </View>
                 </View>
 
                 {/* Warning banner */}
-                <View className="bg-orange-50 rounded-xl p-3 my-3 flex-row gap-2">
-                  <Danger size={18} color="#FF8C50" />
-                  <Text
-                    className="text-orange-900 text-[11px] leading-[18px] flex-1"
-                    style={{ fontFamily: "Poppins_400Regular" }}
-                  >
-                    1st flag → Low priority{"  "}|{"  "}2nd flag → Very low
-                    {"  "}|{"  "}3rd flag → Restricted
-                  </Text>
-                </View>
+                {flagType === "false_alarm" && (
+                  <View className="bg-orange-50 rounded-xl p-3 my-3 flex-row gap-2">
+                    <Danger size={18} color="#FF8C50" />
+                    <Text
+                      className="text-orange-900 text-[11px] leading-[18px] flex-1"
+                      style={{ fontFamily: "Poppins_400Regular" }}
+                    >
+                      1st flag → Low priority{"  "}|{"  "}2nd flag → Very low
+                      {"  "}|{"  "}3rd flag → Restricted
+                    </Text>
+                  </View>
+                )}
+                {flagType === "wrong_type" && (
+                  <View className="bg-blue-50 rounded-xl p-3 my-3 flex-row gap-2">
+                    <Danger size={18} color="#3B82F6" />
+                    <Text
+                      className="text-blue-900 text-[11px] leading-[18px] flex-1"
+                      style={{ fontFamily: "Poppins_400Regular" }}
+                    >
+                      This records a wrong-type flag on the incident. No priority penalty is applied to the resident.
+                    </Text>
+                  </View>
+                )}
 
                 {/* Reason input */}
                 <Text
@@ -1457,7 +1605,11 @@ export default function IncidentDetails() {
                 <TextInput
                   value={flagReason}
                   onChangeText={setFlagReason}
-                  placeholder="Describe why this is a false alarm..."
+                  placeholder={
+                    flagType === "wrong_type"
+                      ? "e.g. Reporter selected fire but it was actually a crime..."
+                      : "Describe why this is a false alarm..."
+                  }
                   placeholderTextColor="#9CA3AF"
                   multiline
                   numberOfLines={4}
@@ -1487,7 +1639,13 @@ export default function IncidentDetails() {
                     onPress={handleFlagIncident}
                     disabled={!flagReason.trim() || flagging}
                     className={`flex-1 py-3.5 rounded-2xl items-center ${
-                      flagReason.trim() ? "bg-orange-600" : "bg-orange-200"
+                      flagReason.trim()
+                        ? flagType === "wrong_type"
+                          ? "bg-blue-600"
+                          : "bg-orange-600"
+                        : flagType === "wrong_type"
+                        ? "bg-blue-200"
+                        : "bg-orange-200"
                     }`}
                   >
                     {flagging ? (

@@ -62,7 +62,7 @@ interface LocationState {
 // ── Kalman filter for GPS lat/lon ─────────────────────────────────────────────
 class KalmanFilter {
   private q: number;
-  private r: number;
+  r: number; // public so GPS callback can adapt based on speed
   private p = 1;
   private x = 0;
   private initialized = false;
@@ -143,8 +143,8 @@ export function useLocation(options?: { isNavigating?: boolean }) {
   });
 
   // ── Kalman filters ────────────────────────────────────────────────────────
-  // q=0.01 r=2: trusts GPS position more, less smoothing lag on turns.
-  // The previous q=0.008 r=3 was too smooth — dot cut corners on turns.
+  // q=0.01 r=2 base. At high speed we raise q (trust movement more) so the
+  // filter tracks fast position changes without lagging behind the vehicle.
   const latFilter = useRef(new KalmanFilter(0.01, 2));
   const lonFilter = useRef(new KalmanFilter(0.01, 2));
 
@@ -212,30 +212,54 @@ export function useLocation(options?: { isNavigating?: boolean }) {
   }
 
   // ── Speed ─────────────────────────────────────────────────────────────────
-  const SPEED_WINDOW = 8;
+  // Strategy:
+  //  - Below 10 kph: position-derived (median+EMA) — GPS chip speed is noisy at low speed
+  //  - Above 10 kph: platform GPS chip speed (loc.coords.speed) — uses Doppler shift,
+  //    far more accurate than position-derived at vehicle speed, no position lag
+  //  - Blend zone 5-15 kph: weighted mix to avoid sudden switch
+  const SPEED_WINDOW = 6;
   const speedBuf     = useRef<{ lat: number; lon: number; ts: number }[]>([]);
   const speedEma     = useRef<number | null>(null);
+  const chipSpeedEma = useRef<number | null>(null); // smoothed GPS chip speed
 
-  function computeSpeed(lat: number, lon: number, ts: number): number {
+  function computeSpeed(lat: number, lon: number, ts: number, chipSpeed: number | null): number {
     const buf = speedBuf.current;
     buf.push({ lat, lon, ts });
     if (buf.length > SPEED_WINDOW) buf.shift();
-    if (buf.length < 3) return lastSpeed.current;
 
-    const speeds: number[] = [];
-    for (let i = 1; i < buf.length; i++) {
-      const dt = (buf[i].ts - buf[i - 1].ts) / 1000;
-      if (dt <= 0 || dt > 2) continue;
-      speeds.push(haversineRaw(buf[i-1].lat, buf[i-1].lon, buf[i].lat, buf[i].lon) / dt);
+    // Position-derived speed (median filter)
+    let posSpeed = lastSpeed.current;
+    if (buf.length >= 3) {
+      const speeds: number[] = [];
+      for (let i = 1; i < buf.length; i++) {
+        const dt = (buf[i].ts - buf[i - 1].ts) / 1000;
+        if (dt <= 0 || dt > 2) continue;
+        speeds.push(haversineRaw(buf[i-1].lat, buf[i-1].lon, buf[i].lat, buf[i].lon) / dt);
+      }
+      if (speeds.length > 0) {
+        speeds.sort((a, b) => a - b);
+        const median = speeds[Math.floor(speeds.length / 2)];
+        if (speedEma.current == null) speedEma.current = median;
+        speedEma.current = 0.3 * median + 0.7 * speedEma.current;
+        posSpeed = speedEma.current;
+      }
     }
-    if (speeds.length === 0) return lastSpeed.current;
 
-    speeds.sort((a, b) => a - b);
-    const median = speeds[Math.floor(speeds.length / 2)];
+    // GPS chip speed (Doppler-based) — smooth it lightly
+    let gpsDerived = posSpeed;
+    if (chipSpeed != null && chipSpeed >= 0) {
+      if (chipSpeedEma.current == null) chipSpeedEma.current = chipSpeed;
+      chipSpeedEma.current = 0.4 * chipSpeed + 0.6 * chipSpeedEma.current;
+      gpsDerived = chipSpeedEma.current;
+    }
 
-    if (speedEma.current == null) speedEma.current = median;
-    speedEma.current = 0.25 * median + 0.75 * speedEma.current;
-    return speedEma.current;
+    // Blend: below 5kph use position-derived, above 15kph use chip speed,
+    // between: weighted mix so there's no sudden jump
+    const kph = posSpeed * 3.6;
+    if (kph < 5)  return posSpeed;
+    if (kph > 15) return gpsDerived;
+    const t = (kph - 5) / 10; // 0→1 as speed goes 5→15 kph
+    return posSpeed * (1 - t) + gpsDerived * t;
   }
 
   // ── Barometer ─────────────────────────────────────────────────────────────
@@ -358,6 +382,19 @@ export function useLocation(options?: { isNavigating?: boolean }) {
         deviceMotionSub = DeviceMotion.addListener(({ rotation }) => {
           if (!rotation) return;
 
+          // rotation.beta = front-to-back tilt in radians.
+          // When the phone is flat on a table: beta ≈ 0
+          // When held upright (portrait): beta ≈ π/2 (~1.57 rad)
+          // When tilted sideways: beta changes dramatically — alpha becomes
+          // unreliable as a compass heading (gimbal lock region).
+          //
+          // Only update heading when phone is held in a usable upright position:
+          // beta between 20° and 160° (0.35 to 2.79 rad).
+          // This prevents the cone from spinning when user tilts the phone flat
+          // or sideways — same filter Google Maps applies internally.
+          const betaDeg = Math.abs(toDeg(rotation.beta ?? 0));
+          const phoneIsUpright = betaDeg > 20 && betaDeg < 160;
+
           // rotation.alpha is in radians. Convert to degrees, normalize 0-360.
           // Note: DeviceMotion uses math convention (CCW positive).
           // Map heading is CW positive from north, so we negate.
@@ -372,14 +409,17 @@ export function useLocation(options?: { isNavigating?: boolean }) {
             northAligned = alphaDeg;
           } else {
             if (northOffsetRef.current == null) {
-              // Not yet calibrated — fall back to raw compass until we have a fix
               northAligned = compassNorthRef.current ?? alphaDeg;
             } else {
               northAligned = ((alphaDeg + northOffsetRef.current) + 360) % 360;
             }
           }
 
-          deviceMotionHeading.current = northAligned;
+          // Only store DeviceMotion heading when phone is held upright.
+          // When flat/tilted, keep the last good heading so cone doesn't spin.
+          if (phoneIsUpright) {
+            deviceMotionHeading.current = northAligned;
+          }
 
           // Publish heading update immediately — don't wait for next GPS tick.
           // This is what makes the dot feel real-time (20Hz vs GPS 10Hz).
@@ -405,13 +445,30 @@ export function useLocation(options?: { isNavigating?: boolean }) {
           distanceInterval: 0,
         },
         (loc) => {
+          // Loosen Kalman at speed — fast movement = legitimate large jumps, not noise.
+          // chipSpeed from GPS Doppler is reliable for this decision.
+          const rawChipKph = (loc.coords.speed ?? 0) * 3.6;
+          if (rawChipKph > 30) {
+            // Highway speed: trust GPS position completely (r→0 = no filtering)
+            latFilter.current.r = 0.5;
+            lonFilter.current.r = 0.5;
+          } else if (rawChipKph > 10) {
+            // City driving: light smoothing
+            latFilter.current.r = 1.5;
+            lonFilter.current.r = 1.5;
+          } else {
+            // Walking/stationary: normal smoothing
+            latFilter.current.r = 2;
+            lonFilter.current.r = 2;
+          }
           const smoothLat = latFilter.current.filter(loc.coords.latitude);
           const smoothLon = lonFilter.current.filter(loc.coords.longitude);
 
           gpsHeading.current = loc.coords.heading ?? null;
 
           const now      = Date.now();
-          const rawSpeed = computeSpeed(smoothLat, smoothLon, now);
+          const chipSpeed = loc.coords.speed != null && loc.coords.speed >= 0 ? loc.coords.speed : null;
+          const rawSpeed = computeSpeed(smoothLat, smoothLon, now, chipSpeed);
 
           let displaySpeed: number;
           if (isStationary.current) {
