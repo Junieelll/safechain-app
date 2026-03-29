@@ -370,6 +370,21 @@ export default function GenerateReport() {
               </View>
             </View>
 
+            {incident?.is_wrong_type && (
+              <View className="flex-row gap-2.5 bg-orange-50 border border-orange-300 rounded-xl p-3.5 mt-1 mb-2">
+                <ShieldAlert size={16} color="#EA580C" style={{ marginTop: 1 }} />
+                <View className="flex-1">
+                  <Text className="text-xs font-semibold text-orange-600 mb-0.5">
+                    Wrong Emergency Type
+                  </Text>
+                  <Text className="text-xs text-orange-500 leading-[18px]">
+                    This incident was flagged as the wrong emergency type by the assigned responder.
+                    {incident.flag_reason ? ` Reason: ${incident.flag_reason}` : ""}
+                  </Text>
+                </View>
+              </View>
+            )}
+
             <View className="flex-row gap-2.5 bg-blue-50 border border-blue-300 rounded-xl p-3.5 mt-1">
               <Info size={16} color="#3B82F6" style={{ marginTop: 1 }} />
               <Text className="flex-1 text-xs text-[#3B82F6] leading-[18px]">

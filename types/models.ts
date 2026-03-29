@@ -26,11 +26,14 @@ export interface Incident {
   created_at: string;
   updated_at: string;
   confidence_score: number;
-  needs_rescue: boolean; // ← add this
+  needs_rescue: boolean;
   rescue?: {
-    // ← make optional
     count: number;
   };
+  is_false_alarm: boolean;
+  is_wrong_type: boolean;
+  flag_reason: string | null;
+  flag_type: "false_alarm" | "wrong_type" | null;
 }
 
 export interface CreateIncidentData {

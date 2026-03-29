@@ -19,8 +19,12 @@ export interface IncidentDetail {
   date_time: string;
   dispatched_to: string | null;
   dispatched_at: string | null;
-  status: "pending" | "responding" | "resolved"; // ← add this
-  updated_at: string; 
+  status: "pending" | "responding" | "resolved"; 
+  updated_at: string;
+  is_wrong_type: boolean; 
+  flag_reason: string | null; 
+  is_false_alarm: boolean; 
+  flag_type: "false_alarm" | "wrong_type" | null;
 }
 
 export interface TeamMember {
@@ -42,7 +46,12 @@ export interface FireSpecificData {
 }
 
 export interface FloodSpecificData {
-  flood_source?: "rainfall" | "overflow" | "storm_surge" | "pipe_burst" | "unknown";
+  flood_source?:
+    | "rainfall"
+    | "overflow"
+    | "storm_surge"
+    | "pipe_burst"
+    | "unknown";
   water_depth_meters?: string;
   affected_area_sqm?: string;
 }
@@ -53,10 +62,10 @@ export interface CrimeSpecificData {
   evidence_collected?: boolean;
 }
 
-export type TypeSpecificData = 
-  | FireSpecificData 
-  | FloodSpecificData 
-  | CrimeSpecificData 
+export type TypeSpecificData =
+  | FireSpecificData
+  | FloodSpecificData
+  | CrimeSpecificData
   | Record<string, any>;
 
 export interface ReportForm {

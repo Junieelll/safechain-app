@@ -204,7 +204,14 @@ export default function IncidentDetails() {
   // Offline → seed from cache immediately so screen is usable without internet
   const cachedIncident = (() => {
     if (!cached) return null;
-    try { return JSON.parse(cached) as IncidentDetail; } catch { return null; }
+    try {
+      const d = JSON.parse(cached) as IncidentDetail;
+      return {
+        ...d,
+        is_false_alarm: Boolean(d.is_false_alarm),
+        is_wrong_type:  Boolean(d.is_wrong_type),
+      };
+    } catch { return null; }
   })();
 
   const [incident, setIncident] = useState<IncidentDetail | null>(
@@ -265,7 +272,11 @@ export default function IncidentDetails() {
       );
       if (res.data.success && res.data.data) {
         const data = res.data.data;
-        setIncident(data);
+        setIncident({
+          ...data,
+          is_false_alarm: Boolean(data.is_false_alarm),
+          is_wrong_type:  Boolean(data.is_wrong_type),
+        });
         if (data.status === "responding") {
           const saved = await loadSubStatus(id);
           setSubStatus(saved ?? "arrived");
