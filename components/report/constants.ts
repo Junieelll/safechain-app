@@ -196,6 +196,31 @@ export const TYPE_SPECIFIC_FIELDS: Record<
     },
     { label: "Hazmat Involved", key: "hazmat_involved", type: "boolean" },
     { label: "Power Disconnected", key: "power_disconnected", type: "boolean" },
+    {
+      label: "Fire Out / Under Control Time",
+      key: "fire_under_control_time",
+      type: "text",
+    },
+    {
+      label: "BFP Fire Alarm Level",
+      key: "bfp_alarm_level",
+      type: "select",
+      options: [
+        { value: "1st_alarm", label: "1st Alarm" },
+        { value: "2nd_alarm", label: "2nd Alarm" },
+        { value: "3rd_alarm", label: "3rd Alarm" },
+        { value: "4th_alarm", label: "4th Alarm" },
+        { value: "5th_alarm", label: "5th Alarm" },
+        { value: "task_force_alpha", label: "Task Force Alpha" },
+        { value: "task_force_bravo", label: "Task Force Bravo" },
+        { value: "task_force_charlie", label: "Task Force Charlie" },
+        { value: "task_force_delta", label: "Task Force Delta" },
+        { value: "task_force_echo", label: "Task Force Echo" },
+        { value: "task_force_hotel", label: "Task Force Hotel" },
+        { value: "task_force_india", label: "Task Force India" },
+        { value: "general_alarm", label: "General Alarm" },
+      ],
+    },
   ],
 
   flood: [

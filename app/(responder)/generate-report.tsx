@@ -1,6 +1,7 @@
 // app/(responder)/generate-report.tsx
 
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { loadArrivedAt } from "@/utils/subStatusStorage";
 import { useReportStore } from "@/store/reportStore";
 import {
@@ -60,6 +61,7 @@ export default function GenerateReport() {
   const [loadingIncident, setLoadingIncident] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState<ReportForm>(INITIAL_FORM);
+  const [draftLoaded, setDraftLoaded] = useState(false);
 
   const [showSeverityDropdown, setShowSeverityDropdown] = useState(false);
   const [showResolutionDropdown, setShowResolutionDropdown] = useState(false);
@@ -69,6 +71,59 @@ export default function GenerateReport() {
   const triggerRefresh = useReportStore((s) => s.triggerRefresh);
 
   const scrollRef = useRef<any>(null);
+
+  // ── Draft helpers ──────────────────────────────────────────────────────────
+  const DRAFT_KEY = `report_draft_${incident_id}`;
+
+  // Load draft on mount
+  useEffect(() => {
+    if (!incident_id) return;
+    const loadDraft = async () => {
+      try {
+        const raw = await AsyncStorage.getItem(`report_draft_${incident_id}`);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved.form) setForm(saved.form);
+          if (saved.step) setStep(saved.step);
+          showToast({ message: "Draft restored.", type: "info" });
+        }
+      } catch (e) {
+        console.warn("[Draft] Failed to load:", e);
+      } finally {
+        setDraftLoaded(true);
+      }
+    };
+    loadDraft();
+  }, [incident_id]);
+
+  // Auto-save draft on form/step change (debounced)
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!incident_id || !draftLoaded) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      try {
+        await AsyncStorage.setItem(
+          DRAFT_KEY,
+          JSON.stringify({ form, step }),
+        );
+      } catch (e) {
+        console.warn("[Draft] Failed to save:", e);
+      }
+    }, 800);
+    return () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    };
+  }, [form, step, draftLoaded]);
+
+  // Clear draft helper
+  const clearDraft = useCallback(async () => {
+    try {
+      await AsyncStorage.removeItem(DRAFT_KEY);
+    } catch (e) {
+      console.warn("[Draft] Failed to clear:", e);
+    }
+  }, [DRAFT_KEY]);
 
   // ── Fetch ─────────────────────────────────────────────────────────────────
   React.useEffect(() => {
@@ -220,6 +275,7 @@ export default function GenerateReport() {
 
     try {
       await reportsApi.submitReport(payload);
+      await clearDraft();
       showToast({ message: "Report submitted successfully.", type: "success" });
       triggerRefresh();
       router.back();
